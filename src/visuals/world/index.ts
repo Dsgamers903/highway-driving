@@ -14,8 +14,18 @@ export interface WorldVisualManager {
   readonly terrain: TerrainMaterialController;
   readonly foliage: FoliageController;
   syncChunks(chunks: TrackChunk[], foliageDensity: number): void;
+  getChunks(): TrackChunk[];
   updateOceanCenter(playerPos: THREE.Vector3): void;
   setOceanVisible(visible: boolean, colorHex?: string): void;
+  setFoliageVisible(visible: boolean): void;
+  setStructureStyle(
+    guardrailHex: string,
+    guardrailMetalness: number,
+    concreteHex: string,
+    tunnelLightHex: string,
+    tunnelLightEmissiveHex: string,
+    tunnelLightIntensity: number,
+  ): void;
   getTunnelOcclusion(pos: THREE.Vector3): number;
   setTime(elapsedTime: number): void;
   dispose(): void;
@@ -84,6 +94,15 @@ export function createWorldVisualManager(scene: THREE.Scene): WorldVisualManager
   const chunkGroups = new Map<number, THREE.Group>();
   let lastChunks: TrackChunk[] = [];
   let lastDensity = -1;
+  let foliageVisible = true;
+
+  function applyFoliageVisibility(group: THREE.Group): void {
+    group.traverse((obj) => {
+      if (obj instanceof THREE.InstancedMesh && obj.geometry.userData.shared === true) {
+        obj.visible = foliageVisible;
+      }
+    });
+  }
 
   function disposeChunkGroup(group: THREE.Group): void {
     const geos = new Set<THREE.BufferGeometry>();
@@ -107,6 +126,7 @@ export function createWorldVisualManager(scene: THREE.Scene): WorldVisualManager
     chunkGroups.clear();
     for (const c of chunks) {
       const grp = buildTrackChunkVisual(c, sharedMats, density);
+      applyFoliageVisibility(grp);
       chunkGroups.set(c.id, grp);
       root.add(grp);
     }
@@ -138,10 +158,14 @@ export function createWorldVisualManager(scene: THREE.Scene): WorldVisualManager
       for (const chunk of chunks) {
         if (!chunkGroups.has(chunk.id)) {
           const grp = buildTrackChunkVisual(chunk, sharedMats, foliageDensity);
+          applyFoliageVisibility(grp);
           chunkGroups.set(chunk.id, grp);
           root.add(grp);
         }
       }
+    },
+    getChunks(): TrackChunk[] {
+      return lastChunks;
     },
     updateOceanCenter(playerPos: THREE.Vector3): void {
       oceanMesh.position.set(playerPos.x + 260, -14, playerPos.z - 220);
@@ -149,6 +173,27 @@ export function createWorldVisualManager(scene: THREE.Scene): WorldVisualManager
     setOceanVisible(visible: boolean, colorHex?: string): void {
       oceanMesh.visible = visible;
       if (colorHex) oceanMat.color.set(colorHex);
+    },
+    setFoliageVisible(visible: boolean): void {
+      foliageVisible = visible;
+      for (const grp of chunkGroups.values()) {
+        applyFoliageVisibility(grp);
+      }
+    },
+    setStructureStyle(
+      guardrailHex: string,
+      guardrailMetalness: number,
+      concreteHex: string,
+      tunnelLightHex: string,
+      tunnelLightEmissiveHex: string,
+      tunnelLightIntensity: number,
+    ): void {
+      guardrail.color.set(guardrailHex);
+      guardrail.metalness = guardrailMetalness;
+      concrete.color.set(concreteHex);
+      tunnelLight.color.set(tunnelLightHex);
+      tunnelLight.emissive.set(tunnelLightEmissiveHex);
+      tunnelLight.emissiveIntensity = tunnelLightIntensity;
     },
     getTunnelOcclusion(pos: THREE.Vector3): number {
       for (const chunk of lastChunks) {

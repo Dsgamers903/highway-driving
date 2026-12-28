@@ -95,6 +95,7 @@ export function init(
     if (disposed) return;
     lastChunks = chunks;
     world.syncChunks(chunks, graphicsConfig.foliageDensity);
+    activePresetRuntime.onChunksChanged?.(chunks, graphicsConfig);
   };
 
   const handleSetPreset = (presetName: PresetId): void => {
@@ -115,6 +116,7 @@ export function init(
       graphicsConfig,
     );
     world.syncChunks(lastChunks, graphicsConfig.foliageDensity);
+    activePresetRuntime.onChunksChanged?.(lastChunks, graphicsConfig);
   };
 
   const handleRenderFrame = (telemetry: Telemetry, dt: number): void => {
@@ -136,7 +138,7 @@ export function init(
     cameraRig.update(telemetry, safeDt);
 
     playerPos.set(telemetry.position.x, telemetry.position.y, telemetry.position.z);
-    activePresetRuntime.update(playerPos, camera, elapsedTime, graphicsConfig);
+    activePresetRuntime.update(playerPos, camera, elapsedTime, graphicsConfig, telemetry);
     pipeline.setMotionBlurSpeed(telemetry.normalizedSpeed, graphicsConfig);
 
     pipeline.render();

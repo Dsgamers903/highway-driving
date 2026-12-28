@@ -3,11 +3,20 @@
 // Provides a minimal floating toolbar to toggle Car/Bike, camera angle, brake lights, and landmarks.
 
 import type { CameraRig } from './cameraRig';
-import { createMockDriver, init, render, syncTrackChunks, type VisualsHandle } from './index';
+import {
+  createMockDriver,
+  init,
+  render,
+  setPreset as applyVisualPreset,
+  syncTrackChunks,
+  type PresetId,
+  type VisualsHandle,
+} from './index';
 
 export interface PreviewController {
   visuals: VisualsHandle;
   setVehicle: (v: 'car' | 'bike') => void;
+  setPreset: (preset: PresetId) => void;
   setCameraView: (view: 'chase' | 'rear34' | 'front34' | 'side') => void;
   setDistance: (meters: number) => void;
   setBraking: (braking: boolean | null) => void;
@@ -66,6 +75,13 @@ export function mountVisualsPreview(container: HTMLElement): PreviewController {
     rig?.reset();
   };
 
+  const setPreset = (preset: PresetId): void => {
+    applyVisualPreset(visuals, preset);
+  };
+
+  mkBtn('Chill Morning', () => setPreset('chill-morning'));
+  mkBtn('Night Dystopian', () => setPreset('night-dystopian'));
+  mkBtn('Japanese Spring', () => setPreset('japanese-spring'));
   mkBtn('Car', () => setVehicle('car'));
   mkBtn('Bike', () => setVehicle('bike'));
   mkBtn('Chase', () => setCameraView('chase'));
@@ -89,7 +105,7 @@ export function mountVisualsPreview(container: HTMLElement): PreviewController {
     }
     render(visuals, telemetry, paused ? 0.016 : dt);
 
-    info.textContent = `Chill Morning · ${telemetry.vehicleType.toUpperCase()} · ${Math.round(telemetry.speedKmh)} km/h · G${telemetry.gear} · lean ${((telemetry.leanAngle * 180) / Math.PI).toFixed(0)}°${telemetry.isBraking ? ' · BRAKE' : ''}`;
+    info.textContent = `${visuals.getPreset()} · ${telemetry.vehicleType.toUpperCase()} · ${Math.round(telemetry.speedKmh)} km/h · G${telemetry.gear} · lean ${((telemetry.leanAngle * 180) / Math.PI).toFixed(0)}°${telemetry.isBraking ? ' · BRAKE' : ''}`;
   };
 
   rafId = requestAnimationFrame(loop);
@@ -97,6 +113,7 @@ export function mountVisualsPreview(container: HTMLElement): PreviewController {
   return {
     visuals,
     setVehicle,
+    setPreset,
     setCameraView,
     setDistance,
     setBraking: (b) => driver.setBrakingOverride(b),
