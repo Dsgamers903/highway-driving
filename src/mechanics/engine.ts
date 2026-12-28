@@ -21,6 +21,7 @@ function createState(vehicle: VehicleId, s = 4): SimulationState {
     speed: 0, steerAngle: 0, leanAngle: 0, pitchAngle: 0,
     wheelSpin: 0, distanceTraveled: 0,
     lateralSpeed: 0, yawRate: 0, boostLevel: 0, rpm: 0.22, gear: 1,
+    surfaceGrip: 1, surfaceResistance: 1, frontSlip: 0, rearSlip: 0,
     longitudinalG: 0, lateralG: 0, isBraking: false, isDrifting: false,
     surfaceType: 'asphalt',
     suspensionCompression: Array<number>(count).fill(0.35),
@@ -98,7 +99,9 @@ export class MechanicsEngine {
         this.current.x, this.current.y, this.current.z, this.current.heading, this.current.speed,
         this.current.steerAngle, this.current.leanAngle, this.current.pitchAngle,
         this.current.wheelSpin, this.current.lateralSpeed, this.current.yawRate,
-        this.current.rpm, ...this.current.suspensionCompression, ...this.current.suspensionVelocity,
+        this.current.rpm, this.current.surfaceGrip, this.current.surfaceResistance,
+        this.current.frontSlip, this.current.rearSlip, this.current.boostLevel,
+        ...this.current.suspensionCompression, ...this.current.suspensionVelocity,
       ].every(Number.isFinite);
       this.stuckTime = safeInput.throttle > 0.5 && !safeInput.brake && !safeInput.handbrake &&
         Math.abs(this.current.speed) < 0.5 ? this.stuckTime + PHYSICS_STEP : 0;
