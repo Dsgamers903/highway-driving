@@ -8,8 +8,21 @@ Bike/car highway driving prototype. Stack: **Vite + TypeScript + Three.js ^0.174
 - `npm run preview` — preview production build
 
 ## Entry points
-- `src/main.ts` — **active working prototype**. Loaded by `index.html` (`<script type="module" src="/src/main.ts">`). Renders to `#game-canvas`, owns its own input/camera/physics loop.
-- `src/main.js` — **placeholder bridge**. Intended to wire the two agents (`src/mechanics/index.js` + `src/visuals/index.js`). To activate: change `index.html` script src to `/src/main.js` and add a full-screen `<div id="app"></div>` for Visuals to mount into.
+- `src/main.js` — **active bridge entry point** (loaded by `index.html` into `<div id="app"></div>`). Wires `src/mechanics/index.ts` and `src/visuals/index.ts` through `src/shared/contracts.js`, applies road-bank roll via `sampleTrack`, and hosts the HUD (speed/distance, vehicle switch, preset switcher).
+- `src/main.ts` — legacy standalone prototype (kept as reference; no longer loaded by `index.html`).
+
+## Study references & agent skills (read before coding)
+- **`docs/references/README.md`** — full study index for both agents (external links, `D:\refs\` clone commands, license rules, study questions).
+- **Mechanics (Codex):**
+  - `docs/references/mechanics/PHYSICS.md` — vehicle dynamics, tyres, suspension, drivetrain, boost, guardrail impulse response, test checklist.
+  - `docs/references/mechanics/WORLD_GENERATION.md` — shared datum (`sea level = y 0`, road `y ∈ [6, 30] m`), grade limits, seamlessness.
+  - Skills: `.agents/skills/racing-physics/SKILL.md`, `.agents/skills/track-world-generation/SKILL.md`.
+- **Visuals (Antigravity):**
+  - `docs/references/visuals/GRAPHICS.md` — continuous world terrain, tunnels, ocean at `y = 0`, reflections, realistic vehicles, Japanese Spring touge, free mouse camera.
+  - `docs/references/visuals/ASSETS.md` — CC0/CC-BY sourcing, Blender CLI + glTF-Transform pipeline, `public/assets/CREDITS.md`.
+  - Skills: `.agents/skills/visual-quality-bar/SKILL.md`, `.agents/skills/world-terrain-pipeline/SKILL.md`, `.agents/skills/photo-assets-blender/SKILL.md`, `.agents/skills/realistic-rendering/SKILL.md`.
+- **Shared world datum:** sea level = `y = 0`; road centerline stays in `y ∈ [6, 30] m`.
+- **License policy:** GPL/AGPL repos (VDrift, LibreCorsa, TORCS, Speed Dreams, TUMFTM) are read-only references — never copy code. Permissive repos (MIT/zlib/BSD-3/Apache-2.0) may be adapted with attribution. Keep reference clones outside this repo (`D:\refs\`).
 
 ## Two-agent split (already designed in `src/main.js`)
 | Agent | Role | Module | Owns | Exposes |
@@ -36,10 +49,9 @@ The existing prototype in `src/` is a working reference. Agents should reuse its
 - `src/environments/chillMorning.ts` — environment preset pattern
 
 ## Branch layout
-- `main` — stable prototype + placeholder bridge
-- `feat/mechanics` — Mechanics agent work
-- `feat/visuals` — Visuals agent work
-Both feature branches currently sit on the scaffold commit (`89b2c3a`); `src/mechanics/` and `src/visuals/` do not exist yet.
+- `main` — integrated bridge (`src/main.js`) with M1.5 mechanics + all three visual presets (`chill-morning`, `night-dystopian`, `japanese-spring`) and reference docs/skills.
+- `feat/mechanics` — Mechanics agent work (`src/mechanics/`).
+- `feat/visuals` — Visuals agent work (`src/visuals/` + `public/assets/`).
 
 ## Visual Artist (Antigravity) — Detailed scope & rules
 

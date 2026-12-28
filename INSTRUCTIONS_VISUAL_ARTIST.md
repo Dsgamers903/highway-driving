@@ -1,6 +1,12 @@
 # Visual Artist & Rendering Agent — Build Instructions
 **Project:** highway-driving-sim | **Agent:** Antigravity (Visuals) | **Parallel agent:** Mechanics (Codex)
 
+> **Before further visual, world, or asset changes, read:**
+> - `docs/references/README.md` (Visuals section, asset/tool sources, license policy)
+> - `docs/references/visuals/GRAPHICS.md` (continuous terrain/tunnel/ocean at **y = 0**, crisp reflections, realistic vehicles, authentic Japanese Spring touge, free mouse camera)
+> - `docs/references/visuals/ASSETS.md` (CC0/CC-BY sourcing, Blender CLI + glTF-Transform pipeline, `public/assets/CREDITS.md`, runtime budget)
+> - Skills: `.agents/skills/visual-quality-bar/SKILL.md`, `.agents/skills/world-terrain-pipeline/SKILL.md`, `.agents/skills/photo-assets-blender/SKILL.md`, `.agents/skills/realistic-rendering/SKILL.md`
+
 ---
 
 ## 1. Current setup (read first)
