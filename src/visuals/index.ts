@@ -60,6 +60,7 @@ export function init(
   let graphicsConfig = createGraphicsConfig(initialConfig);
   const pipeline = createRenderPipeline(canvas, scene, camera, width, height, graphicsConfig);
   const world = createWorldVisualManager(scene);
+  cameraRig.setTerrainHeightSampler((wx, wz) => world.sampleTerrainHeightAt(wx, wz));
   const vehicles = createVehicleVisualManager(scene);
 
   let activePresetId: PresetId = 'chill-morning';

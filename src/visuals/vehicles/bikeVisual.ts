@@ -3,6 +3,7 @@
 // Lean pivot sits on y = 0 so cornering lean keeps tires grounded on the asphalt.
 
 import * as THREE from 'three';
+import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import type { Telemetry } from '../types';
 import { createAutomotiveMaterials } from './materials';
 import type { VehicleVisualInstance } from './carVisual';
@@ -307,6 +308,63 @@ export function createBikeVisual(): VehicleVisualInstance {
   reflectTarget.position.set(0, 0.82, 0);
   root.add(reflectTarget);
 
+  // Load original Blender 5.3.0 sculpted Sportbike GLB asynchronously & swap seamlessly
+  const glbLean = new THREE.Group();
+  glbLean.visible = false;
+  leanPivot.add(glbLean);
+  let glbForkPivot: THREE.Object3D | null = null;
+  let glbWheelF: THREE.Object3D | null = null;
+  let glbWheelR: THREE.Object3D | null = null;
+  const glbEnvMats: THREE.MeshPhysicalMaterial[] = [];
+  const glbBrakeMats: THREE.MeshStandardMaterial[] = [];
+
+  new GLTFLoader().load(
+    '/assets/models/sport_bike.glb',
+    (gltf) => {
+      const model = gltf.scene;
+      model.traverse((obj) => {
+        if (obj instanceof THREE.Mesh) {
+          obj.castShadow = true;
+          obj.receiveShadow = true;
+          const m = obj.material;
+          if (m instanceof THREE.MeshStandardMaterial) {
+            if (m.name.includes('bike_paint')) {
+              const phys = new THREE.MeshPhysicalMaterial({
+                color: m.color,
+                metalness: 0.74,
+                roughness: 0.22,
+                clearcoat: 1.0,
+                clearcoatRoughness: 0.05,
+                normalMap: mats.paint.normalMap,
+                normalScale: new THREE.Vector2(0.16, 0.16),
+                envMap: mats.paint.envMap,
+                envMapIntensity: 1.4,
+              });
+              obj.material = phys;
+              glbEnvMats.push(phys);
+            } else if (m.name.includes('bike_taillight') || obj.name.includes('lights_brake')) {
+              m.emissive.set('#ff1c24');
+              m.emissiveIntensity = 0.65;
+              glbBrakeMats.push(m);
+            }
+          }
+        }
+        if (obj.name === 'front_fork') glbForkPivot = obj;
+        if (obj.name === 'wheel_F') glbWheelF = obj;
+        if (obj.name === 'wheel_R') glbWheelR = obj;
+      });
+      glbLean.add(model);
+      chassisPivot.visible = false;
+      rearMount.visible = false;
+      frontPivot.visible = false;
+      glbLean.visible = true;
+    },
+    undefined,
+    () => {
+      // Keep procedural sportbike fallback silently
+    },
+  );
+
   let smoothLean = 0;
   let smoothPitch = 0;
 
@@ -344,18 +402,31 @@ export function createBikeVisual(): VehicleVisualInstance {
       smoothPitch = THREE.MathUtils.lerp(smoothPitch, targetPitch, 1 - Math.exp(-10 * safeDt));
       chassisPivot.rotation.x = smoothPitch;
       chassisPivot.position.y = -(fSusp + rSusp) * 0.25;
+      glbLean.rotation.x = smoothPitch * 0.85;
+      glbLean.position.y = -(fSusp + rSusp) * 0.22;
 
       // Steering (counter-steer reduced gently at lean for natural visual)
-      frontPivot.rotation.y = THREE.MathUtils.clamp(telemetry.steerAngle, -1, 1) * 0.34;
+      const steerRad = THREE.MathUtils.clamp(telemetry.steerAngle, -1, 1) * 0.34;
+      frontPivot.rotation.y = steerRad;
+      if (glbForkPivot) glbForkPivot.rotation.y = steerRad;
 
       // Wheel rotation (forward is -Z)
       frontWheel.spinGroup.rotation.x = -telemetry.wheelSpin;
       rearWheel.spinGroup.rotation.x = -telemetry.wheelSpin;
+      if (glbWheelF) glbWheelF.rotation.x = -telemetry.wheelSpin;
+      if (glbWheelR) glbWheelR.rotation.x = -telemetry.wheelSpin;
 
       mats.setBraking(telemetry.isBraking);
+      for (const bm of glbBrakeMats) {
+        bm.emissiveIntensity = telemetry.isBraking ? 2.6 : 0.65;
+      }
     },
     setEnvMap(envMap: THREE.Texture | null): void {
       mats.setEnvMap(envMap);
+      for (const gm of glbEnvMats) {
+        gm.envMap = envMap;
+        gm.needsUpdate = true;
+      }
     },
     dispose(): void {
       root.traverse((obj) => {

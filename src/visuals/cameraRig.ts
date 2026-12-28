@@ -77,6 +77,9 @@ export class CameraRig {
   private lastPointerY = 0;
   private canvasEl: HTMLCanvasElement | null = null;
 
+  // Optional terrain height sampler so Free/Orbit camera never clips underground
+  private terrainHeightSampler: ((wx: number, wz: number) => number | null) | null = null;
+
   // Optional static preview inspection override
   private previewYawOffset = 0;
   private previewPitchOffset = 0;
@@ -84,6 +87,10 @@ export class CameraRig {
 
   constructor(camera: THREE.PerspectiveCamera) {
     this.camera = camera;
+  }
+
+  public setTerrainHeightSampler(fn: ((wx: number, wz: number) => number | null) | null): void {
+    this.terrainHeightSampler = fn;
   }
 
   public getMode(): CameraMode {
@@ -288,6 +295,12 @@ export class CameraRig {
         this.vehiclePos.y + Math.max(0.55, 0.9 + offsetY),
         this.vehiclePos.z + offsetZ,
       );
+      if (this.terrainHeightSampler) {
+        const groundY = this.terrainHeightSampler(this.desiredPos.x, this.desiredPos.z);
+        if (groundY !== null) {
+          this.desiredPos.y = Math.max(this.desiredPos.y, groundY + 1.35);
+        }
+      }
       this.desiredLook.set(this.vehiclePos.x, this.vehiclePos.y + 0.85, this.vehiclePos.z);
 
       if (!this.initialized) {

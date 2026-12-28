@@ -3,6 +3,7 @@
 // Wheels rest flush on y = 0 with independent steering, spin, and suspension travel.
 
 import * as THREE from 'three';
+import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import type { Telemetry } from '../types';
 import { createAutomotiveMaterials } from './materials';
 
@@ -304,6 +305,97 @@ export function createCarVisual(): VehicleVisualInstance {
   reflectTarget.position.set(0, 0.95, 0);
   root.add(reflectTarget);
 
+  // Load original Blender 5.3.0 sculpted GT Coupe GLB asynchronously & swap seamlessly
+  let glbActive = false;
+  const glbRoot = new THREE.Group();
+  glbRoot.visible = false;
+  root.add(glbRoot);
+  const glbBodyGroup = new THREE.Group();
+  glbRoot.add(glbBodyGroup);
+  const glbWheelPivots: Array<THREE.Object3D | null> = [null, null, null, null];
+  const glbWheelSpins: Array<THREE.Object3D | null> = [null, null, null, null];
+  const glbEnvMats: THREE.MeshPhysicalMaterial[] = [];
+  const glbBrakeMats: THREE.MeshStandardMaterial[] = [];
+
+  new GLTFLoader().load(
+    '/assets/models/gt_coupe.glb',
+    (gltf) => {
+      const model = gltf.scene;
+      const wheelNames = ['wheel_FL', 'wheel_FR', 'wheel_RL', 'wheel_RR'];
+      const detachedWheels: Array<{ idx: number; node: THREE.Object3D }> = [];
+
+      model.traverse((obj) => {
+        if (obj instanceof THREE.Mesh) {
+          obj.castShadow = true;
+          obj.receiveShadow = true;
+          const m = obj.material;
+          if (m instanceof THREE.MeshStandardMaterial) {
+            if (m.name.includes('car_paint')) {
+              const phys = new THREE.MeshPhysicalMaterial({
+                color: new THREE.Color('#a61b20'),
+                metalness: 0.44,
+                roughness: 0.28,
+                clearcoat: 1.0,
+                clearcoatRoughness: 0.06,
+                normalMap: mats.paint.normalMap,
+                normalScale: new THREE.Vector2(0.14, 0.14),
+                envMap: mats.paint.envMap,
+                envMapIntensity: 0.85,
+              });
+              obj.material = phys;
+              glbEnvMats.push(phys);
+            } else if (m.name.includes('car_glass')) {
+              const glass = new THREE.MeshPhysicalMaterial({
+                color: new THREE.Color('#101d28'),
+                metalness: 0.1,
+                roughness: 0.04,
+                clearcoat: 1.0,
+                clearcoatRoughness: 0.03,
+                transparent: true,
+                opacity: 0.84,
+                envMap: mats.glass.envMap,
+                envMapIntensity: 1.65,
+              });
+              obj.material = glass;
+              glbEnvMats.push(glass);
+            } else if (m.name.includes('car_taillight') || obj.name.includes('lights_brake')) {
+              m.emissive.set('#ff1c24');
+              m.emissiveIntensity = 0.65;
+              glbBrakeMats.push(m);
+            } else if (m.name.includes('car_chrome') || m.name.includes('car_rim')) {
+              m.envMap = mats.chrome.envMap;
+              m.envMapIntensity = 1.35;
+            }
+          }
+        }
+        const wIdx = wheelNames.indexOf(obj.name);
+        if (wIdx >= 0) detachedWheels.push({ idx: wIdx, node: obj });
+      });
+
+      glbBodyGroup.add(model);
+      glbBodyGroup.scale.set(1.12, 1.08, 1.0);
+      for (const dw of detachedWheels) {
+        const steerPivot = new THREE.Group();
+        steerPivot.position.set(dw.node.position.x * 0.88, dw.node.position.y, dw.node.position.z);
+        steerPivot.userData.baseY = dw.node.position.y;
+        glbRoot.add(steerPivot);
+        dw.node.position.set(0, 0, 0);
+        steerPivot.add(dw.node);
+        glbWheelPivots[dw.idx] = steerPivot;
+        glbWheelSpins[dw.idx] = dw.node;
+      }
+
+      bodyPivot.visible = false;
+      for (const m of wheelMounts) m.visible = false;
+      glbRoot.visible = true;
+      glbActive = true;
+    },
+    undefined,
+    () => {
+      // Fallback stays on procedural coupe seamlessly
+    },
+  );
+
   let smoothPitch = 0;
   let smoothRoll = 0;
   let smoothHeave = 0;
@@ -328,6 +420,8 @@ export function createCarVisual(): VehicleVisualInstance {
       for (let i = 0; i < 4; i += 1) {
         const comp = THREE.MathUtils.clamp(susp[i] ?? 0, -0.07, 0.08);
         wheelMounts[i].position.y = wheelRadius + comp * 0.5;
+        const gp = glbWheelPivots[i];
+        if (gp) gp.position.y = ((gp.userData.baseY as number) ?? wheelRadius) + comp * 0.5;
         avgSusp += comp;
       }
       avgSusp *= 0.25;
@@ -349,22 +443,38 @@ export function createCarVisual(): VehicleVisualInstance {
       bodyPivot.position.y = smoothHeave;
       bodyPivot.rotation.x = smoothPitch;
       bodyPivot.rotation.z = smoothRoll;
+      glbBodyGroup.position.y = smoothHeave;
+      glbBodyGroup.rotation.x = smoothPitch;
+      glbBodyGroup.rotation.z = smoothRoll;
 
       // Front steering (-1..1 mapped to max realistic lock ~0.46 rad)
       const steerRad = THREE.MathUtils.clamp(telemetry.steerAngle, -1, 1) * 0.46;
       for (const fp of frontPivots) {
         fp.rotation.y = steerRad;
       }
+      if (glbWheelPivots[0]) glbWheelPivots[0].rotation.y = steerRad;
+      if (glbWheelPivots[1]) glbWheelPivots[1].rotation.y = steerRad;
 
       // Wheel spin (forward is -Z, so spin is negative rotation.x)
       for (const sw of spinWheels) {
         sw.rotation.x = -telemetry.wheelSpin;
       }
+      for (const gw of glbWheelSpins) {
+        if (gw) gw.rotation.x = -telemetry.wheelSpin;
+      }
 
       mats.setBraking(telemetry.isBraking);
+      for (const bm of glbBrakeMats) {
+        bm.emissiveIntensity = telemetry.isBraking ? 2.6 : 0.65;
+      }
+      void glbActive;
     },
     setEnvMap(envMap: THREE.Texture | null): void {
       mats.setEnvMap(envMap);
+      for (const gm of glbEnvMats) {
+        gm.envMap = envMap;
+        gm.needsUpdate = true;
+      }
     },
     dispose(): void {
       root.traverse((obj) => {

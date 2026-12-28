@@ -12,6 +12,7 @@ export interface AsphaltMaterialController {
   setFog(colorHex: string, density: number, heightBase: number, heightFalloff: number): void;
   setWetness(wetness: number): void;
   setNightNeon(enabled: boolean, cyanHex?: string, magentaHex?: string, sodiumHex?: string): void;
+  setPlanarReflection(texture: THREE.Texture | null, matrix: THREE.Matrix4 | null, strength?: number): void;
   setDapple(strength: number, elapsedTime?: number): void;
   setMarkings(whiteHex: string, yellowHex: string, baseDarkScale?: number): void;
   setDoubleCenterLine(enabled: boolean): void;
@@ -37,6 +38,9 @@ export function createAsphaltPOMMaterial(): AsphaltMaterialController {
     uFogHeightFalloff: { value: 0.045 },
     uWetness: { value: 0.0 },
     uNightNeon: { value: 0.0 },
+    uPlanarTex: { value: fallbackAlbedo as THREE.Texture },
+    uPlanarMatrix: { value: new THREE.Matrix4() },
+    uPlanarStrength: { value: 0.0 },
     uNeonCyan: { value: new THREE.Color('#2de2ff') },
     uNeonMagenta: { value: new THREE.Color('#ff2e97') },
     uNeonSodium: { value: new THREE.Color('#ff9a2e') },
@@ -62,10 +66,12 @@ export function createAsphaltPOMMaterial(): AsphaltMaterialController {
     uniforms,
     vertexShader: /* glsl */ `
       attribute vec3 aTangent;
+      uniform mat4 uPlanarMatrix;
       varying vec2 vUv;
       varying vec3 vWorldPos;
       varying vec3 vWorldNormal;
       varying vec3 vWorldTangent;
+      varying vec4 vPlanarUv;
 
       void main() {
         vUv = uv;
@@ -73,6 +79,7 @@ export function createAsphaltPOMMaterial(): AsphaltMaterialController {
         vWorldPos = worldPos.xyz;
         vWorldNormal = normalize(mat3(modelMatrix) * normal);
         vWorldTangent = normalize(mat3(modelMatrix) * aTangent);
+        vPlanarUv = uPlanarMatrix * worldPos;
         gl_Position = projectionMatrix * viewMatrix * worldPos;
       }
     `,
@@ -90,6 +97,8 @@ export function createAsphaltPOMMaterial(): AsphaltMaterialController {
       uniform float uFogHeightFalloff;
       uniform float uWetness;
       uniform float uNightNeon;
+      uniform sampler2D uPlanarTex;
+      uniform float uPlanarStrength;
       uniform vec3 uNeonCyan;
       uniform vec3 uNeonMagenta;
       uniform vec3 uNeonSodium;
@@ -106,6 +115,7 @@ export function createAsphaltPOMMaterial(): AsphaltMaterialController {
       varying vec3 vWorldPos;
       varying vec3 vWorldNormal;
       varying vec3 vWorldTangent;
+      varying vec4 vPlanarUv;
 
       // Steep Parallax Occlusion Mapping using photo-scanned roughness inverse as height proxy
       vec2 parallaxOcclusion(vec2 uv, vec3 viewDirTS) {
@@ -240,6 +250,16 @@ export function createAsphaltPOMMaterial(): AsphaltMaterialController {
           lit += (uWhiteMarking * whiteMask * 0.42 + uYellowMarking * yellowMask * 0.38) * uNightNeon;
         }
 
+        // Crisp live half-res planar reflection of gantries, signs, skyscrapers & taillights in wet puddles
+        if (uPlanarStrength > 0.001 && vPlanarUv.w > 0.001) {
+          vec2 reflUv = vPlanarUv.xy / vPlanarUv.w;
+          vec2 ripple = scannedNormal.xy * mix(0.015, 0.002, puddle);
+          reflUv = clamp(reflUv + ripple, 0.002, 0.998);
+          vec3 reflCol = texture2D(uPlanarTex, reflUv).rgb;
+          float reflMask = clamp((0.12 + puddle * 0.88) * (0.28 + fresnel * 1.45), 0.0, 0.88);
+          lit = mix(lit, lit * 0.52 + reflCol * 1.15, reflMask * uPlanarStrength);
+        }
+
         lit += uHemiSky * fresnel * mix(0.05, 0.24, puddle);
 
         // Exponential distance + valley height fog
@@ -276,6 +296,16 @@ export function createAsphaltPOMMaterial(): AsphaltMaterialController {
       if (cyanHex) uniforms.uNeonCyan.value.set(cyanHex);
       if (magentaHex) uniforms.uNeonMagenta.value.set(magentaHex);
       if (sodiumHex) uniforms.uNeonSodium.value.set(sodiumHex);
+    },
+    setPlanarReflection(texture, matrix, strength = 0.65): void {
+      if (texture && matrix) {
+        uniforms.uPlanarTex.value = texture;
+        uniforms.uPlanarMatrix.value.copy(matrix);
+        uniforms.uPlanarStrength.value = strength;
+      } else {
+        uniforms.uPlanarTex.value = fallbackAlbedo;
+        uniforms.uPlanarStrength.value = 0.0;
+      }
     },
     setDapple(strength, elapsedTime): void {
       uniforms.uDappleStrength.value = THREE.MathUtils.clamp(strength, 0, 1);

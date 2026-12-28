@@ -8,7 +8,7 @@ import { createAsphaltPOMMaterial, type AsphaltMaterialController } from './asph
 import { loadPBRTextureSet } from './assetLibrary';
 import { createFoliageController, type FoliageController } from './foliage';
 import { buildTrackChunkVisual, type RoadChunkMaterials } from './roadBuilder';
-import { SEA_LEVEL_Y } from './terrainField';
+import { SEA_LEVEL_Y, sampleContinuousTerrainY } from './terrainField';
 import { createTriplanarTerrainMaterial, type TerrainMaterialController } from './terrainShader';
 
 export interface WorldVisualManager {
@@ -18,6 +18,7 @@ export interface WorldVisualManager {
   readonly foliage: FoliageController;
   syncChunks(chunks: TrackChunk[], foliageDensity: number): void;
   getChunks(): TrackChunk[];
+  sampleTerrainHeightAt(wx: number, wz: number): number | null;
   updateOceanCenter(playerPos: THREE.Vector3): void;
   setOceanVisible(visible: boolean, colorHex?: string): void;
   setFoliageVisible(visible: boolean): void;
@@ -273,6 +274,36 @@ export function createWorldVisualManager(scene: THREE.Scene): WorldVisualManager
     },
     getChunks(): TrackChunk[] {
       return lastChunks;
+    },
+    sampleTerrainHeightAt(wx: number, wz: number): number | null {
+      let bestDistSq = Infinity;
+      let bestPt: TrackChunk['points'][number] | null = null;
+      for (const chunk of lastChunks) {
+        for (const pt of chunk.points) {
+          const dz = pt.pos.z - wz;
+          if (Math.abs(dz) > 60) continue;
+          const dx = pt.pos.x - wx;
+          const dSq = dx * dx + dz * dz;
+          if (dSq < bestDistSq) {
+            bestDistSq = dSq;
+            bestPt = pt;
+          }
+        }
+      }
+      if (!bestPt) return null;
+      const halfTotal = bestPt.roadWidth * 0.5 + bestPt.shoulderWidth;
+      const dx = wx - bestPt.pos.x;
+      const dz = wz - bestPt.pos.z;
+      const horiz = Math.hypot(bestPt.tangent.x, bestPt.tangent.z) || 1;
+      const rightX = -bestPt.tangent.z / horiz;
+      const rightZ = bestPt.tangent.x / horiz;
+      const signedLat = dx * rightX + dz * rightZ;
+      const side: -1 | 1 = signedLat >= 0 ? 1 : -1;
+      const dFromEdge = Math.abs(signedLat) - halfTotal;
+      if (dFromEdge <= 0) {
+        return bestPt.pos.y;
+      }
+      return sampleContinuousTerrainY(wx, wz, bestPt.pos.y, dFromEdge, side, bestPt.landmarkHint);
     },
     updateOceanCenter(playerPos: THREE.Vector3): void {
       const { minY, roadX } = computeMinRoadYNear(playerPos.z);

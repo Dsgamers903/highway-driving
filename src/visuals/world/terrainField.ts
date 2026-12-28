@@ -142,3 +142,45 @@ export function sampleContinuousTerrainY(
   // Keep road shoulder skirt firmly below asphalt at edge
   return roadY + Math.min(-0.22 * (1 - nearRoad) + blendedDelta, 28.0);
 }
+
+/**
+ * Analytical finite-difference normal derived from the continuous world terrain field.
+ * Because every chunk samples the same global function, adjacent chunk borders share
+ * identical normals — eliminating shading seams between streamed chunks.
+ */
+export function sampleContinuousTerrainNormal(
+  wx: number,
+  wz: number,
+  roadY: number,
+  d: number,
+  side: -1 | 1,
+  flatRightX: number,
+  flatRightZ: number,
+  hintOverride?: LandmarkHint,
+): [number, number, number] {
+  const eps = 1.0;
+  const hCenter = sampleContinuousTerrainY(wx, wz, roadY, d, side, hintOverride);
+  // Derivative along world -Z/Z (approximated straight along Z since chunk seams share Z)
+  const hZp = sampleContinuousTerrainY(wx, wz + eps, roadY, d, side, hintOverride);
+  const hZm = sampleContinuousTerrainY(wx, wz - eps, roadY, d, side, hintOverride);
+  const dz = (hZp - hZm) / (2 * eps);
+
+  // Derivative along outward lateral direction
+  const dOut = Math.max(0.05, d + eps);
+  const hOut = sampleContinuousTerrainY(
+    wx + flatRightX * side * eps,
+    wz + flatRightZ * side * eps,
+    roadY,
+    dOut,
+    side,
+    hintOverride,
+  );
+  const dLat = ((hOut - hCenter) / eps) * side;
+
+  // Tangent vectors: T_z = (0, dz, 1), T_x = (flatRightX, dLat, flatRightZ)
+  const nx = -flatRightZ * dz + flatRightX * -dLat;
+  const ny = 1.0;
+  const nz = -dz;
+  const len = Math.hypot(nx, ny, nz) || 1.0;
+  return [nx / len, ny / len, nz / len];
+}
