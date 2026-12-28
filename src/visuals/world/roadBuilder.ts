@@ -1,17 +1,19 @@
-// Spline-driven highway chunk geometry builder.
-// Extrudes road asphalt, shoulders, W-beam guardrails, triplanar terrain/cliffs,
-// overpass bridge parapets, tunnel arches, and instanced foliage directly from
-// TrackChunk spline points and bankAngle so visuals match physics 1:1.
+// Continuous spline-driven highway chunk geometry builder.
+// Uses pure world-space terrain heights (terrainField.ts) so adjacent chunk
+// boundaries share bit-identical vertices/heights/normals — zero cracks, zero
+// floating ribbons, zero 80m walls, and clean continuous tunnel bores & portals.
 
 import * as THREE from 'three';
 import type { TrackChunk, TrackPoint } from '../types';
 import type { FoliageController } from './foliage';
+import { sampleContinuousTerrainY, sampleGlobalHintWeights } from './terrainField';
 
 export interface RoadChunkMaterials {
   asphalt: THREE.ShaderMaterial;
   terrain: THREE.ShaderMaterial;
   guardrail: THREE.MeshStandardMaterial;
   concrete: THREE.MeshStandardMaterial;
+  tunnelInterior: THREE.MeshStandardMaterial;
   markerOrange: THREE.MeshStandardMaterial;
   tunnelLight: THREE.MeshStandardMaterial;
   foliage: FoliageController;
@@ -22,6 +24,7 @@ interface FrameSample {
   tangent: THREE.Vector3;
   right: THREE.Vector3;
   up: THREE.Vector3;
+  flatRight: THREE.Vector3;
   bankAngle: number;
   halfTotalWidth: number;
   roadWidth: number;
@@ -39,18 +42,16 @@ function computeFrames(points: TrackPoint[]): FrameSample[] {
   const frames: FrameSample[] = [];
   const upWorld = new THREE.Vector3(0, 1, 0);
   const bankQuat = new THREE.Quaternion();
-  let arcLength = 0;
 
   for (let i = 0; i < points.length; i += 1) {
     const pt = points[i];
     const pos = new THREE.Vector3(pt.pos.x, pt.pos.y, pt.pos.z);
-    if (i > 0) {
-      const prev = points[i - 1].pos;
-      arcLength += Math.hypot(pt.pos.x - prev.x, pt.pos.y - prev.y, pt.pos.z - prev.z);
-    }
+    // Use world -Z directly for seamless UV continuity across chunk boundaries
+    const arcLength = -pt.pos.z;
 
     const tangent = new THREE.Vector3(pt.tangent.x, pt.tangent.y, pt.tangent.z).normalize();
-    const right = new THREE.Vector3().crossVectors(tangent, upWorld).normalize();
+    const flatRight = new THREE.Vector3().crossVectors(tangent, upWorld).normalize();
+    const right = flatRight.clone();
     const up = new THREE.Vector3().crossVectors(right, tangent).normalize();
 
     bankQuat.setFromAxisAngle(tangent, pt.bankAngle);
@@ -62,6 +63,7 @@ function computeFrames(points: TrackPoint[]): FrameSample[] {
       tangent,
       right,
       up,
+      flatRight,
       bankAngle: pt.bankAngle,
       halfTotalWidth: pt.roadWidth * 0.5 + pt.shoulderWidth,
       roadWidth: pt.roadWidth,
@@ -130,23 +132,36 @@ function buildRailRibbon(
   material: THREE.Material,
 ): THREE.Mesh {
   const positions: number[] = [];
+  const uvs: number[] = [];
   const indices: number[] = [];
 
   for (let i = 0; i < frames.length; i += 1) {
     const f = frames[i];
     const baseOffset = side * (f.halfTotalWidth + 0.14);
-    const pBottom = f.pos.clone().addScaledVector(f.right, baseOffset).addScaledVector(f.up, height - thickness * 0.5);
-    const pTop = f.pos.clone().addScaledVector(f.right, baseOffset).addScaledVector(f.up, height + thickness * 0.5);
+    const pBottom = f.pos
+      .clone()
+      .addScaledVector(f.right, baseOffset)
+      .addScaledVector(f.up, height - thickness * 0.5);
+    const pTop = f.pos
+      .clone()
+      .addScaledVector(f.right, baseOffset)
+      .addScaledVector(f.up, height + thickness * 0.5);
 
     positions.push(pBottom.x, pBottom.y, pBottom.z, pTop.x, pTop.y, pTop.z);
+    const u = f.arcLength / 6.0;
+    uvs.push(u, 0, u, 1);
+
     if (i < frames.length - 1) {
       const b = i * 2;
+      // Double-sided via mirrored indices so guardrails stay visible from both sides
       indices.push(b, b + 1, b + 2, b + 1, b + 3, b + 2);
+      indices.push(b, b + 2, b + 1, b + 1, b + 2, b + 3);
     }
   }
 
   const geo = new THREE.BufferGeometry();
   geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
   geo.setIndex(indices);
   geo.computeVertexNormals();
 
@@ -156,106 +171,34 @@ function buildRailRibbon(
   return mesh;
 }
 
-function computeHintWeights(frames: FrameSample[], idx: number): {
-  cliff: number;
-  valley: number;
-  overpass: number;
-  tunnel: number;
-} {
-  // Smooth box kernel across neighboring samples so landmark transitions roll naturally
-  const radius = 5;
-  let cliff = 0;
-  let valley = 0;
-  let overpass = 0;
-  let tunnel = 0;
-  let total = 0;
-
-  for (let k = -radius; k <= radius; k += 1) {
-    const clamped = Math.max(0, Math.min(frames.length - 1, idx + k));
-    const w = radius + 1 - Math.abs(k);
-    const h = frames[clamped].hint;
-    if (h === 'coastal_cliff') cliff += w;
-    else if (h === 'open_valley') valley += w;
-    else if (h === 'overpass') overpass += w;
-    else tunnel += w;
-    total += w;
-  }
-
-  return {
-    cliff: cliff / total,
-    valley: valley / total,
-    overpass: overpass / total,
-    tunnel: tunnel / total,
-  };
-}
-
-/** Single shared terrain height function used by BOTH mesh skirts and foliage placement. */
-function sampleTerrainYDelta(
-  weights: { cliff: number; valley: number; overpass: number; tunnel: number },
-  side: -1 | 1,
-  d: number,
-  worldZ: number,
-  chunkId: number,
-): number {
-  const edgeDrop = d < 0.5 ? -0.26 : 0;
-  if (d <= 0.01) return -0.26;
-
-  const noiseA = Math.sin(worldZ * 0.028 + d * 0.045 + chunkId * 0.04) * 3.4;
-  const noiseB = Math.cos(worldZ * 0.062 - d * 0.075) * 1.6;
-  const t = Math.min(1, d / 9.0); // smooth taper right next to shoulder
-
-  // coastal_cliff: left rises into Big Sur ridge, right descends toward ocean
-  const cliffY =
-    side === -1
-      ? Math.pow(d, 0.88) * 0.72 + Math.abs(noiseA) * 1.15 * t + noiseB * t
-      : -d * 0.25 + noiseA * 0.3 * t - 0.55;
-
-  // open_valley: gentle rolling sunlit hills
-  const valleyY = (Math.sin(d * 0.045) * 5.8 + noiseA * 0.95 + d * 0.04 * side) * t - 0.2;
-
-  // overpass: deep scenic drop far below elevated bridge deck
-  const overpassY = -12.5 * t - Math.sin(d * 0.055) * 2.2 * t + noiseA * 0.4 * t;
-
-  // tunnel: steep rock hillside wrapping over tunnel portal
-  const tunnelY = d * 0.58 + Math.abs(noiseA) * 0.9 * t + 6.5 * Math.min(1, d / 16.0);
-
-  return (
-    edgeDrop +
-    cliffY * weights.cliff +
-    valleyY * weights.valley +
-    overpassY * weights.overpass +
-    tunnelY * weights.tunnel
-  );
-}
-
+/**
+ * Builds one continuous terrain skirt on side (-1 left or +1 right).
+ * Strictly uses world-space coordinates + sampleContinuousTerrainY so adjacent
+ * chunks share EXACT boundary vertices and NEVER form cracks or vertical fins.
+ */
 function buildTerrainSide(
   frames: FrameSample[],
   side: -1 | 1,
-  chunkId: number,
   material: THREE.Material,
 ): THREE.Mesh {
-  const crossSteps = 7;
-  // Start slightly under the concrete deck (-0.45m) so there is zero seam gap
-  const distances = [-0.45, 2.5, 9.0, 20.0, 38.0, 72.0, 125.0];
+  const distances = [-0.4, 1.5, 4.5, 10.0, 18.0, 30.0, 48.0, 74.0, 110.0, 160.0];
+  const crossSteps = distances.length;
 
   const positions: number[] = [];
   const indices: number[] = [];
 
   for (let i = 0; i < frames.length; i += 1) {
     const f = frames[i];
-    const weights = computeHintWeights(frames, i);
-    const edge = f.pos.clone().addScaledVector(f.right, side * (f.halfTotalWidth + 0.05));
-    const worldZ = f.pos.z;
+    // Horizontal outward direction (flatRight) avoids vertical twist/fins on banked corners!
+    const edgeX = f.pos.x + f.flatRight.x * side * (f.halfTotalWidth + 0.04);
+    const edgeZ = f.pos.z + f.flatRight.z * side * (f.halfTotalWidth + 0.04);
 
     for (let j = 0; j < crossSteps; j += 1) {
       const d = distances[j];
-      const lateral = side * d;
-      const yDelta = sampleTerrainYDelta(weights, side, Math.max(0, d), worldZ, chunkId);
-
-      const px = edge.x + f.right.x * lateral;
-      const py = edge.y + yDelta;
-      const pz = edge.z + f.right.z * lateral;
-      positions.push(px, py, pz);
+      const wx = edgeX + f.flatRight.x * side * d;
+      const wz = edgeZ + f.flatRight.z * side * d;
+      const wy = sampleContinuousTerrainY(wx, wz, f.pos.y, Math.max(0, d), side, f.hint);
+      positions.push(wx, wy, wz);
     }
 
     if (i < frames.length - 1) {
@@ -264,6 +207,7 @@ function buildTerrainSide(
         const b = a + 1;
         const c = a + crossSteps;
         const dIdx = c + 1;
+        // Front-face normals strictly pointing UP (+Y) on both sides
         if (side === 1) {
           indices.push(a, b, c, b, dIdx, c);
         } else {
@@ -283,34 +227,43 @@ function buildTerrainSide(
   return mesh;
 }
 
-function buildContinuousTunnelVault(
+/**
+ * Builds clean concrete tunnel bores with vertical lower retaining walls,
+ * smooth arched vault ceiling, recessed ceiling strip lighting, and solid
+ * portal collar frames at open tunnel entrances/exits.
+ */
+function buildTunnelBore(
   frames: FrameSample[],
-  concreteMat: THREE.Material,
+  interiorMat: THREE.Material,
+  portalMat: THREE.Material,
   lightMat: THREE.Material,
 ): THREE.Group {
-  const vaultGroup = new THREE.Group();
-  const arcSegments = 14;
-  const radius = 9.8;
+  const grp = new THREE.Group();
+  const arcSegments = 16;
 
-  // Collect contiguous tunnel spans
+  // Detect contiguous tunnel spans inside this chunk
   let spanStart = -1;
   const flushSpan = (start: number, end: number): void => {
     if (end - start < 1) return;
+
     const positions: number[] = [];
+    const uvs: number[] = [];
     const indices: number[] = [];
     const ringStride = arcSegments + 1;
 
     for (let i = start; i <= end; i += 1) {
       const f = frames[i];
+      const innerHalfW = f.halfTotalWidth + 0.55;
+      const archH = 7.2;
+
       for (let a = 0; a <= arcSegments; a += 1) {
-        const theta = (a / arcSegments) * Math.PI;
-        const rx = Math.cos(theta) * radius;
-        const ry = Math.sin(theta) * (radius * 0.78);
-        const p = f.pos
-          .clone()
-          .addScaledVector(f.right, rx)
-          .addScaledVector(f.up, ry - 0.35);
+        const t = a / arcSegments;
+        const theta = t * Math.PI; // 0 (right) -> PI (left)
+        const rx = Math.cos(theta) * innerHalfW;
+        const ry = Math.sin(theta) * archH + 0.1;
+        const p = f.pos.clone().addScaledVector(f.right, rx).addScaledVector(f.up, ry);
         positions.push(p.x, p.y, p.z);
+        uvs.push(t * 4.0, f.arcLength / 10.0);
       }
 
       if (i < end) {
@@ -320,29 +273,50 @@ function buildContinuousTunnelVault(
           const p1 = p0 + 1;
           const p2 = p0 + ringStride;
           const p3 = p2 + 1;
-          // Double-sided concrete vault
+          // Inside-facing normal + outside-facing normal for crisp double-walled vault
           indices.push(p0, p2, p1, p1, p2, p3);
+          indices.push(p0, p1, p2, p1, p3, p2);
         }
       }
     }
 
     const vaultGeo = new THREE.BufferGeometry();
     vaultGeo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+    vaultGeo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
     vaultGeo.setIndex(indices);
     vaultGeo.computeVertexNormals();
-    const shell = new THREE.Mesh(vaultGeo, concreteMat);
-    shell.receiveShadow = true;
-    vaultGroup.add(shell);
 
-    // Subtle recessed ceiling strip lights inside the vault
-    const lampGeo = new THREE.BoxGeometry(2.6, 0.14, 0.38);
-    for (let i = start + 1; i < end; i += 2) {
+    const shell = new THREE.Mesh(vaultGeo, interiorMat);
+    shell.receiveShadow = true;
+    grp.add(shell);
+
+    // Concrete portal collar arches at chunk boundary transitions (where tunnel starts or ends)
+    const addPortalCollar = (idx: number): void => {
+      const f = frames[idx];
+      const hw = f.halfTotalWidth + 0.95;
+      const collarGeo = new THREE.TorusGeometry(hw, 0.72, 10, 22, Math.PI);
+      collarGeo.scale(1, 7.6 / hw, 1.5);
+      const collar = new THREE.Mesh(collarGeo, portalMat);
+      collar.position.copy(f.pos).addScaledVector(f.up, -0.05);
+      const lookMat = new THREE.Matrix4().makeBasis(f.right, f.up, f.tangent.clone().negate());
+      collar.quaternion.setFromRotationMatrix(lookMat);
+      collar.castShadow = true;
+      collar.receiveShadow = true;
+      grp.add(collar);
+    };
+
+    if (start > 0) addPortalCollar(start);
+    if (end < frames.length - 1) addPortalCollar(end);
+
+    // Continuous warm ceiling light fixtures inside tunnel bore
+    const lampGeo = new THREE.BoxGeometry(2.2, 0.16, 1.6);
+    for (let i = start; i <= end; i += 2) {
       const f = frames[i];
       const lamp = new THREE.Mesh(lampGeo, lightMat);
-      lamp.position.copy(f.pos).addScaledVector(f.up, radius * 0.74 - 0.35);
+      lamp.position.copy(f.pos).addScaledVector(f.up, 7.05);
       const lookMat = new THREE.Matrix4().makeBasis(f.right, f.up, f.tangent.clone().negate());
       lamp.quaternion.setFromRotationMatrix(lookMat);
-      vaultGroup.add(lamp);
+      grp.add(lamp);
     }
   };
 
@@ -356,7 +330,7 @@ function buildContinuousTunnelVault(
   }
   if (spanStart >= 0) flushSpan(spanStart, frames.length - 1);
 
-  return vaultGroup;
+  return grp;
 }
 
 export function buildTrackChunkVisual(
@@ -366,43 +340,42 @@ export function buildTrackChunkVisual(
 ): THREE.Group {
   const group = new THREE.Group();
   group.name = `track-chunk-${chunk.id}`;
-
-  if (chunk.points.length < 2) {
-    return group;
-  }
+  if (chunk.points.length < 2) return group;
 
   const frames = computeFrames(chunk.points);
 
-  // 1. Extruded POM highway asphalt ribbon (exact match to TrackChunk spline + bankAngle)
+  // 1. Extruded photo-scanned POM asphalt road ribbon
   const roadMesh = buildRibbonMesh(frames, mats.asphalt, true);
   group.add(roadMesh);
 
-  // 2. Concrete road sub-deck apron (gives thickness underneath banked edges & bridges)
+  // 2. Concrete road deck skirt (eliminates any visible underside or edge gap)
   const deckPositions: number[] = [];
+  const deckUvs: number[] = [];
   const deckIndices: number[] = [];
   for (let i = 0; i < frames.length; i += 1) {
     const f = frames[i];
     const hw = f.halfTotalWidth + 0.35;
     const lTop = f.pos.clone().addScaledVector(f.right, -hw);
-    const lBot = lTop.clone().addScaledVector(f.up, -1.35);
+    const lBot = lTop.clone().addScaledVector(f.up, -1.65);
     const rTop = f.pos.clone().addScaledVector(f.right, hw);
-    const rBot = rTop.clone().addScaledVector(f.up, -1.35);
+    const rBot = rTop.clone().addScaledVector(f.up, -1.65);
+    const vCoord = f.arcLength / 6.0;
     deckPositions.push(
       lTop.x, lTop.y, lTop.z,
       lBot.x, lBot.y, lBot.z,
       rTop.x, rTop.y, rTop.z,
       rBot.x, rBot.y, rBot.z,
     );
+    deckUvs.push(0, vCoord, 1, vCoord, 0, vCoord, 1, vCoord);
     if (i < frames.length - 1) {
       const b = i * 4;
-      // Left wall
       deckIndices.push(b, b + 4, b + 1, b + 1, b + 4, b + 5);
-      // Right wall
       deckIndices.push(b + 2, b + 3, b + 6, b + 3, b + 7, b + 6);
     }
   }
   const deckGeo = new THREE.BufferGeometry();
   deckGeo.setAttribute('position', new THREE.Float32BufferAttribute(deckPositions, 3));
+  deckGeo.setAttribute('uv', new THREE.Float32BufferAttribute(deckUvs, 2));
   deckGeo.setIndex(deckIndices);
   deckGeo.computeVertexNormals();
   const deckMesh = new THREE.Mesh(deckGeo, mats.concrete);
@@ -410,11 +383,10 @@ export function buildTrackChunkVisual(
   deckMesh.receiveShadow = true;
   group.add(deckMesh);
 
-  // 3. Continuous steel guardrails following both edges
+  // 3. Continuous steel W-beam guardrails
   group.add(buildRailRibbon(frames, -1, 0.72, 0.34, mats.guardrail));
   group.add(buildRailRibbon(frames, 1, 0.72, 0.34, mats.guardrail));
 
-  // Instanced guardrail posts + occasional orange mile markers
   const postMatrices: THREE.Matrix4[] = [];
   const markerMatrices: THREE.Matrix4[] = [];
   const dummy = new THREE.Object3D();
@@ -424,7 +396,7 @@ export function buildTrackChunkVisual(
     for (const side of [-1, 1] as const) {
       const p = f.pos
         .clone()
-        .addScaledVector(f.right, side * (f.halfTotalWidth + 0.22))
+        .addScaledVector(f.right, side * (f.halfTotalWidth + 0.2))
         .addScaledVector(f.up, 0.42);
       dummy.position.copy(p);
       dummy.rotation.set(0, 0, 0);
@@ -433,11 +405,11 @@ export function buildTrackChunkVisual(
       postMatrices.push(dummy.matrix.clone());
     }
 
-    if (i % 8 === 0) {
+    if (i % 4 === 0) {
       const mPos = f.pos
         .clone()
-        .addScaledVector(f.right, f.halfTotalWidth + 0.75)
-        .addScaledVector(f.up, 0.55);
+        .addScaledVector(f.right, f.halfTotalWidth + 0.72)
+        .addScaledVector(f.up, 0.56);
       dummy.position.copy(mPos);
       dummy.scale.set(1, 1, 1);
       dummy.updateMatrix();
@@ -455,7 +427,7 @@ export function buildTrackChunkVisual(
   }
 
   if (markerMatrices.length > 0) {
-    const markerGeo = new THREE.BoxGeometry(0.16, 1.1, 0.16);
+    const markerGeo = new THREE.BoxGeometry(0.14, 1.05, 0.14);
     const markerInst = new THREE.InstancedMesh(markerGeo, mats.markerOrange, markerMatrices.length);
     markerInst.castShadow = true;
     for (let i = 0; i < markerMatrices.length; i += 1) markerInst.setMatrixAt(i, markerMatrices[i]);
@@ -463,21 +435,21 @@ export function buildTrackChunkVisual(
     group.add(markerInst);
   }
 
-  // 4. Triplanar-mapped terrain & coastal cliffs on both sides
-  group.add(buildTerrainSide(frames, -1, chunk.id, mats.terrain));
-  group.add(buildTerrainSide(frames, 1, chunk.id, mats.terrain));
+  // 4. Continuous world-space triplanar terrain skirts on both sides (zero chunk seams!)
+  group.add(buildTerrainSide(frames, -1, mats.terrain));
+  group.add(buildTerrainSide(frames, 1, mats.terrain));
 
-  // 5. Landmark-driven structural variety (overpass piers & continuous tunnel vault)
-  const pierGeo = new THREE.BoxGeometry(1.5, 22, 1.5);
-  for (let i = 0; i < frames.length; i += 4) {
+  // 5. Overpass piers & clean continuous tunnel bore/portal
+  const pierGeo = new THREE.BoxGeometry(1.6, 24, 1.6);
+  for (let i = 0; i < frames.length; i += 3) {
     const f = frames[i];
-    if (f.hint === 'overpass') {
+    if (sampleGlobalHintWeights(f.pos.z, f.hint).overpass > 0.55) {
       for (const side of [-1, 1] as const) {
         const pier = new THREE.Mesh(pierGeo, mats.concrete);
         const pierPos = f.pos
           .clone()
-          .addScaledVector(f.right, side * (f.halfTotalWidth * 0.65))
-          .add(new THREE.Vector3(0, -12.1, 0));
+          .addScaledVector(f.flatRight, side * (f.halfTotalWidth * 0.65))
+          .add(new THREE.Vector3(0, -13.2, 0));
         pier.position.copy(pierPos);
         pier.castShadow = true;
         pier.receiveShadow = true;
@@ -485,12 +457,13 @@ export function buildTrackChunkVisual(
       }
     }
   }
-  const tunnelVault = buildContinuousTunnelVault(frames, mats.concrete, mats.tunnelLight);
-  if (tunnelVault.children.length > 0) {
-    group.add(tunnelVault);
+
+  const tunnelBore = buildTunnelBore(frames, mats.tunnelInterior, mats.concrete, mats.tunnelLight);
+  if (tunnelBore.children.length > 0) {
+    group.add(tunnelBore);
   }
 
-  // 6. Instanced wind-swaying translucent trees & coastal shrubs grounded to exact terrain height
+  // 6. Instanced wind-swaying foliage grounded strictly via sampleContinuousTerrainY
   const treeMatrices: THREE.Matrix4[] = [];
   const shrubMatrices: THREE.Matrix4[] = [];
   const density = THREE.MathUtils.clamp(foliageDensity, 0, 1);
@@ -498,42 +471,39 @@ export function buildTrackChunkVisual(
   if (density > 0.01) {
     for (let i = 0; i < frames.length; i += 1) {
       const f = frames[i];
-      if (f.hint === 'overpass' || f.hint === 'tunnel') continue;
-      const weights = computeHintWeights(frames, i);
+      const weights = sampleGlobalHintWeights(f.pos.z, f.hint);
+      if (weights.overpass > 0.4 || weights.tunnel > 0.4) continue;
 
       for (const side of [-1, 1] as const) {
-        const rBase = chunk.id * 97 + i * 31 + (side === 1 ? 13 : 7);
+        const rBase = Math.round(-f.pos.z) * 19 + (side === 1 ? 13 : 7);
         const h1 = hashSeed(rBase);
         const h2 = hashSeed(rBase + 1);
         const h3 = hashSeed(rBase + 2);
 
-        // Place trees further back along slopes, grounded directly on sampleTerrainYDelta
-        if (h1 < 0.44 * density) {
-          const skipCliffSide = f.hint === 'coastal_cliff' && side === -1 && h2 < 0.55;
-          if (!skipCliffSide) {
-            const dFromEdge = 7.5 + h2 * 24.0;
-            const distOut = f.halfTotalWidth + 0.05 + dFromEdge;
-            const tPos = f.pos.clone().addScaledVector(f.right, side * distOut);
-            tPos.y += sampleTerrainYDelta(weights, side, dFromEdge, f.pos.z, chunk.id) - 0.35;
+        if (h1 < 0.48 * density) {
+          const dFromEdge = 6.5 + h2 * 22.0;
+          const distOut = f.halfTotalWidth + 0.04 + dFromEdge;
+          const tx = f.pos.x + f.flatRight.x * side * distOut;
+          const tz = f.pos.z + f.flatRight.z * side * distOut;
+          const ty = sampleContinuousTerrainY(tx, tz, f.pos.y, dFromEdge, side, f.hint) - 0.35;
 
-            const scale = 0.8 + h3 * 0.95;
-            dummy.position.copy(tPos);
-            dummy.rotation.set(0, h2 * Math.PI * 2, 0);
-            dummy.scale.set(scale, scale * (0.9 + h1 * 0.45), scale);
-            dummy.updateMatrix();
-            treeMatrices.push(dummy.matrix.clone());
-          }
+          const scale = 0.8 + h3 * 0.95;
+          dummy.position.set(tx, ty, tz);
+          dummy.rotation.set(0, h2 * Math.PI * 2, 0);
+          dummy.scale.set(scale, scale * (0.9 + h1 * 0.45), scale);
+          dummy.updateMatrix();
+          treeMatrices.push(dummy.matrix.clone());
         }
 
-        // Low coastal shrubs embedded snugly into slopes (no rounded underside overhang)
-        if (h2 < 0.55 * density) {
-          const dFromEdge = 2.6 + h3 * 8.5;
-          const distOut = f.halfTotalWidth + 0.05 + dFromEdge;
-          const sPos = f.pos.clone().addScaledVector(f.right, side * distOut);
-          sPos.y += sampleTerrainYDelta(weights, side, dFromEdge, f.pos.z, chunk.id) - 0.42;
+        if (h2 < 0.52 * density) {
+          const dFromEdge = 2.4 + h3 * 8.5;
+          const distOut = f.halfTotalWidth + 0.04 + dFromEdge;
+          const sx = f.pos.x + f.flatRight.x * side * distOut;
+          const sz = f.pos.z + f.flatRight.z * side * distOut;
+          const sy = sampleContinuousTerrainY(sx, sz, f.pos.y, dFromEdge, side, f.hint) - 0.28;
 
-          const sScale = 0.72 + h1 * 0.8;
-          dummy.position.copy(sPos);
+          const sScale = 0.72 + h1 * 0.78;
+          dummy.position.set(sx, sy, sz);
           dummy.rotation.set(0, h3 * Math.PI * 2, 0);
           dummy.scale.set(sScale, sScale * 0.85, sScale);
           dummy.updateMatrix();
@@ -576,25 +546,5 @@ export function buildTrackChunkVisual(
     group.add(shrubInst);
   }
 
-  // Note: shared geometries/materials live on mats; dispose only chunk-unique geos on removal.
-  group.userData.chunkUniqueGeometries = [pierGeo];
-
   return group;
-}
-
-export function disposeTrackChunkGroup(group: THREE.Group): void {
-  const uniqueGeos = new Set<THREE.BufferGeometry>();
-  group.traverse((obj) => {
-    if (obj instanceof THREE.Mesh || obj instanceof THREE.InstancedMesh) {
-      if (obj.geometry) {
-        uniqueGeos.add(obj.geometry);
-      }
-    }
-  });
-  for (const g of uniqueGeos) {
-    // Only dispose chunk-owned geometries, never shared foliage/pier templates?
-    // Actually foliage templates are shared across chunks, so protect them explicitly via userData.
-    if (g.userData.shared === true) continue;
-    g.dispose();
-  }
 }

@@ -55,6 +55,7 @@ export function init(
   const scene = new THREE.Scene();
   const camera = new THREE.PerspectiveCamera(56, width / height, 0.15, 1100);
   const cameraRig = new CameraRig(camera);
+  cameraRig.attachControls(canvas);
 
   let graphicsConfig = createGraphicsConfig(initialConfig);
   const pipeline = createRenderPipeline(canvas, scene, camera, width, height, graphicsConfig);
@@ -148,6 +149,7 @@ export function init(
     if (disposed) return;
     disposed = true;
     window.removeEventListener('resize', onResize);
+    cameraRig.detachControls();
     activePresetRuntime.dispose();
     vehicles.dispose();
     world.dispose();

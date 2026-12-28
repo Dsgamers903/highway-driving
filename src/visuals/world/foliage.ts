@@ -1,7 +1,185 @@
-// Instanced coastal foliage with custom vertex-shader wind sway and
-// leaf translucency (subsurface scattering glow when facing low-angle sun).
+// Coastal pine/cedar foliage using layered alpha-cutout pine-bough foliage cards
+// (no flat solid cones!) + real CC0 Poly Haven 'bark_brown_02' PBR bark + vertex
+// wind sway and sun-facing leaf translucency (subsurface scattering).
 
 import * as THREE from 'three';
+import { loadPBRTextureSet } from './assetLibrary';
+
+function createPineBoughCardTexture(size = 256): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d')!;
+  ctx.clearRect(0, 0, size, size);
+
+  let s = 3107;
+  const rand = (): number => {
+    s = (s * 16807) % 2147483647;
+    return (s - 1) / 2147483646;
+  };
+
+  // Central woody stem
+  ctx.strokeStyle = '#3b2e22';
+  ctx.lineWidth = 4;
+  ctx.beginPath();
+  ctx.moveTo(size * 0.5, size * 0.96);
+  ctx.lineTo(size * 0.5, size * 0.14);
+  ctx.stroke();
+
+  // Layered evergreen needle sprays radiating upward & outward
+  for (let b = 0; b < 110; b += 1) {
+    const t = b / 110;
+    const cy = size * (0.92 - t * 0.78);
+    const maxSpread = size * (0.44 * (1 - t * 0.78) + 0.06);
+    const side = rand() > 0.5 ? 1 : -1;
+    const len = maxSpread * (0.45 + rand() * 0.6);
+    const ang = -Math.PI * 0.5 + side * (0.35 + rand() * 0.85);
+    const ex = size * 0.5 + Math.cos(ang) * len;
+    const ey = cy + Math.sin(ang) * len * 0.65;
+
+    const shade = Math.floor(62 + rand() * 48 + t * 38);
+    ctx.strokeStyle = `rgb(${Math.floor(shade * 0.62)}, ${shade}, ${Math.floor(shade * 0.48)})`;
+    ctx.lineWidth = 4.5 + rand() * 4.5;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(size * 0.5 + (rand() - 0.5) * 14, cy);
+    ctx.lineTo(ex, ey);
+    ctx.stroke();
+  }
+
+  // Fine tip needles for natural feathery silhouette
+  for (let n = 0; n < 240; n += 1) {
+    const t = rand();
+    const cy = size * (0.88 - t * 0.74);
+    const spread = size * (0.42 * (1 - t * 0.75) + 0.05);
+    const x = size * 0.5 + (rand() - 0.5) * 2 * spread;
+    const r = 3 + rand() * 5;
+    const g = Math.floor(85 + rand() * 65 + t * 30);
+    ctx.fillStyle = `rgb(${Math.floor(g * 0.65)}, ${g}, ${Math.floor(g * 0.46)})`;
+    ctx.beginPath();
+    ctx.arc(x, cy, r, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.generateMipmaps = true;
+  return tex;
+}
+
+function createCrossedBoughTreeGeometry(): THREE.BufferGeometry {
+  // Build crossed radial alpha-card foliage tiers (12 angled bough cards per tree)
+  const cards: Array<{ y: number; w: number; h: number; yaw: number; tilt: number }> = [];
+  const tiers = [
+    { y: 2.8, w: 4.8, h: 3.1, count: 4, tilt: 0.48 },
+    { y: 4.6, w: 3.9, h: 2.8, count: 4, tilt: 0.42 },
+    { y: 6.2, w: 2.8, h: 2.4, count: 4, tilt: 0.34 },
+  ];
+
+  for (let ti = 0; ti < tiers.length; ti += 1) {
+    const tier = tiers[ti];
+    for (let k = 0; k < tier.count; k += 1) {
+      cards.push({
+        y: tier.y + (k % 2) * 0.25,
+        w: tier.w,
+        h: tier.h,
+        yaw: (k / tier.count) * Math.PI + ti * 0.4,
+        tilt: tier.tilt,
+      });
+    }
+  }
+
+  const positions: number[] = [];
+  const normals: number[] = [];
+  const uvs: number[] = [];
+  const heights: number[] = [];
+  const indices: number[] = [];
+  let offset = 0;
+
+  const mat = new THREE.Matrix4();
+  const quat = new THREE.Quaternion();
+  const euler = new THREE.Euler();
+  const v = new THREE.Vector3();
+  const n = new THREE.Vector3();
+
+  for (const c of cards) {
+    const plane = new THREE.PlaneGeometry(c.w, c.h, 1, 1);
+    euler.set(c.tilt, c.yaw, 0, 'YXZ');
+    quat.setFromEuler(euler);
+    mat.compose(new THREE.Vector3(0, c.y, 0), quat, new THREE.Vector3(1, 1, 1));
+
+    const pAttr = plane.getAttribute('position');
+    const nAttr = plane.getAttribute('normal');
+    const uAttr = plane.getAttribute('uv');
+    const idx = plane.getIndex()!;
+
+    for (let i = 0; i < pAttr.count; i += 1) {
+      v.fromBufferAttribute(pAttr, i).applyMatrix4(mat);
+      positions.push(v.x, v.y, v.z);
+      n.fromBufferAttribute(nAttr, i).applyQuaternion(quat).normalize();
+      // Bias normal slightly upward for lush ambient crown shading
+      n.y = Math.max(0.35, Math.abs(n.y) + 0.35);
+      n.normalize();
+      normals.push(n.x, n.y, n.z);
+      uvs.push(uAttr.getX(i), uAttr.getY(i));
+      heights.push(THREE.MathUtils.clamp((v.y - 1.2) / 6.5, 0, 1));
+    }
+    for (let i = 0; i < idx.count; i += 1) {
+      indices.push(offset + idx.getX(i));
+    }
+    offset += pAttr.count;
+    plane.dispose();
+  }
+
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  geo.setAttribute('normal', new THREE.Float32BufferAttribute(normals, 3));
+  geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+  geo.setAttribute('aHeightNorm', new THREE.Float32BufferAttribute(heights, 1));
+  geo.setIndex(indices);
+  return geo;
+}
+
+function createCrossedShrubGeometry(): THREE.BufferGeometry {
+  const positions: number[] = [];
+  const normals: number[] = [];
+  const uvs: number[] = [];
+  const heights: number[] = [];
+  const indices: number[] = [];
+  let offset = 0;
+
+  for (let k = 0; k < 3; k += 1) {
+    const plane = new THREE.PlaneGeometry(2.1, 1.35, 1, 1);
+    const yaw = (k / 3) * Math.PI;
+    const m = new THREE.Matrix4()
+      .makeRotationY(yaw)
+      .premultiply(new THREE.Matrix4().makeTranslation(0, 0.58, 0));
+    const pAttr = plane.getAttribute('position');
+    const uAttr = plane.getAttribute('uv');
+    const idx = plane.getIndex()!;
+
+    for (let i = 0; i < pAttr.count; i += 1) {
+      const v = new THREE.Vector3().fromBufferAttribute(pAttr, i).applyMatrix4(m);
+      positions.push(v.x, v.y, v.z);
+      normals.push(0, 1, 0);
+      uvs.push(uAttr.getX(i), uAttr.getY(i));
+      heights.push(THREE.MathUtils.clamp(v.y / 1.3, 0, 1));
+    }
+    for (let i = 0; i < idx.count; i += 1) {
+      indices.push(offset + idx.getX(i));
+    }
+    offset += pAttr.count;
+    plane.dispose();
+  }
+
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  geo.setAttribute('normal', new THREE.Float32BufferAttribute(normals, 3));
+  geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+  geo.setAttribute('aHeightNorm', new THREE.Float32BufferAttribute(heights, 1));
+  geo.setIndex(indices);
+  return geo;
+}
 
 export interface FoliageController {
   readonly canopyMaterial: THREE.ShaderMaterial;
@@ -16,72 +194,17 @@ export interface FoliageController {
   dispose(): void;
 }
 
-function createLayeredPineCanopyGeometry(): THREE.BufferGeometry {
-  // Merge 3 tapered cone tiers manually so each tree is 1 instanced draw call
-  const tiers = [
-    { r: 2.35, h: 3.4, y: 3.1 },
-    { r: 1.8, h: 3.1, y: 4.8 },
-    { r: 1.15, h: 2.6, y: 6.4 },
-  ];
-
-  const positions: number[] = [];
-  const normals: number[] = [];
-  const heights: number[] = [];
-  const indices: number[] = [];
-  let vertexOffset = 0;
-
-  for (const tier of tiers) {
-    const cone = new THREE.ConeGeometry(tier.r, tier.h, 8, 1);
-    cone.translate(0, tier.y, 0);
-    const nonIdx = cone.toNonIndexed();
-    const posAttr = nonIdx.getAttribute('position');
-    const normAttr = nonIdx.getAttribute('normal');
-
-    for (let i = 0; i < posAttr.count; i += 1) {
-      const x = posAttr.getX(i);
-      const y = posAttr.getY(i);
-      const z = posAttr.getZ(i);
-      positions.push(x, y, z);
-      normals.push(normAttr.getX(i), normAttr.getY(i), normAttr.getZ(i));
-      heights.push(THREE.MathUtils.clamp((y - 1.4) / 6.3, 0, 1));
-      indices.push(vertexOffset + i);
-    }
-    vertexOffset += posAttr.count;
-    cone.dispose();
-    nonIdx.dispose();
-  }
-
-  const geo = new THREE.BufferGeometry();
-  geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
-  geo.setAttribute('normal', new THREE.Float32BufferAttribute(normals, 3));
-  geo.setAttribute('aHeightNorm', new THREE.Float32BufferAttribute(heights, 1));
-  geo.setIndex(indices);
-  geo.computeVertexNormals();
-  return geo;
-}
-
-function createShrubGeometry(): THREE.BufferGeometry {
-  const geo = new THREE.IcosahedronGeometry(0.95, 1);
-  geo.scale(1.25, 0.72, 1.15);
-  geo.translate(0, 0.45, 0);
-  const posAttr = geo.getAttribute('position');
-  const heights = new Float32Array(posAttr.count);
-  for (let i = 0; i < posAttr.count; i += 1) {
-    heights[i] = THREE.MathUtils.clamp(posAttr.getY(i) / 1.2, 0, 1);
-  }
-  geo.setAttribute('aHeightNorm', new THREE.BufferAttribute(heights, 1));
-  geo.computeVertexNormals();
-  return geo;
-}
-
 export function createFoliageController(): FoliageController {
+  const boughTex = createPineBoughCardTexture(256);
+
   const uniforms = {
+    uMap: { value: boughTex },
     uTime: { value: 0 },
-    uSunDir: { value: new THREE.Vector3(0.45, 0.48, -0.75).normalize() },
+    uSunDir: { value: new THREE.Vector3(0.42, 0.34, -0.84).normalize() },
     uSunColor: { value: new THREE.Color('#ffe5b4') },
     uHemiSky: { value: new THREE.Color('#9ec9f2') },
-    uBaseColor: { value: new THREE.Color('#27472a') },
-    uTipColor: { value: new THREE.Color('#5f8745') },
+    uBaseColor: { value: new THREE.Color('#4d6b43') },
+    uTipColor: { value: new THREE.Color('#9ab868') },
     uSssColor: { value: new THREE.Color('#b6d663') },
     uFogColor: { value: new THREE.Color('#dce9f2') },
     uFogDensity: { value: 0.0022 },
@@ -91,17 +214,19 @@ export function createFoliageController(): FoliageController {
 
   const canopyMaterial = new THREE.ShaderMaterial({
     uniforms,
+    side: THREE.DoubleSide,
     vertexShader: /* glsl */ `
       attribute float aHeightNorm;
+      varying vec2 vUv;
       varying vec3 vWorldPos;
       varying vec3 vWorldNormal;
       varying float vHeightNorm;
       uniform float uTime;
 
       void main() {
+        vUv = uv;
         vHeightNorm = aHeightNorm;
 
-        // Instance world origin used as wind phase offset so trees sway organically out of phase
         vec4 instOrigin = vec4(0.0, 0.0, 0.0, 1.0);
         #ifdef USE_INSTANCING
           instOrigin = instanceMatrix * instOrigin;
@@ -131,6 +256,7 @@ export function createFoliageController(): FoliageController {
       }
     `,
     fragmentShader: /* glsl */ `
+      uniform sampler2D uMap;
       uniform vec3 uSunDir;
       uniform vec3 uSunColor;
       uniform vec3 uHemiSky;
@@ -142,30 +268,30 @@ export function createFoliageController(): FoliageController {
       uniform float uFogHeightBase;
       uniform float uFogHeightFalloff;
 
+      varying vec2 vUv;
       varying vec3 vWorldPos;
       varying vec3 vWorldNormal;
       varying float vHeightNorm;
 
       void main() {
+        vec4 card = texture2D(uMap, vUv);
+        if (card.a < 0.42) discard;
+
         vec3 N = normalize(vWorldNormal);
         vec3 L = normalize(uSunDir);
         vec3 V = normalize(cameraPosition - vWorldPos);
 
-        // Rich darker interior base fading to sunlit tips
-        vec3 albedo = mix(uBaseColor, uTipColor, smoothstep(0.1, 0.9, vHeightNorm));
+        vec3 tint = mix(uBaseColor, uTipColor, smoothstep(0.1, 0.9, vHeightNorm));
+        vec3 albedo = card.rgb * tint * 1.65;
 
-        // Wrap diffuse lighting so foliage stays soft and lush
-        float NdotL = clamp((dot(N, L) + 0.35) / 1.35, 0.0, 1.0);
-        vec3 hemi = mix(vec3(0.16, 0.22, 0.14), uHemiSky * 0.55, N.y * 0.5 + 0.5);
+        float NdotL = clamp((dot(N, L) + 0.42) / 1.42, 0.0, 1.0);
+        vec3 hemi = mix(vec3(0.16, 0.22, 0.14), uHemiSky * 0.62, N.y * 0.5 + 0.5);
 
-        // Subsurface leaf translucency: glowing warm rim when looking toward sun
-        float backLight = pow(clamp(dot(V, -L), 0.0, 1.0), 3.0);
-        float sssMask = (0.35 + 0.65 * vHeightNorm) * (0.45 + 0.55 * (1.0 - max(N.y, 0.0)));
-        vec3 translucency = uSssColor * uSunColor * backLight * sssMask * 0.95;
+        float backLight = pow(clamp(dot(V, -L), 0.0, 1.0), 2.8);
+        vec3 translucency = uSssColor * uSunColor * backLight * (0.4 + 0.6 * vHeightNorm) * 0.72;
 
         vec3 lit = albedo * (hemi + uSunColor * NdotL * 1.05) + translucency;
 
-        // Height fog
         float dist = length(cameraPosition - vWorldPos);
         float heightFactor = exp(-max(0.0, vWorldPos.y - uFogHeightBase) * uFogHeightFalloff);
         float fogAmt = 1.0 - exp(-pow(dist * uFogDensity, 1.45) * (0.65 + heightFactor * 0.7));
@@ -177,15 +303,25 @@ export function createFoliageController(): FoliageController {
   });
 
   const trunkMaterial = new THREE.MeshStandardMaterial({
-    color: '#4e3b2d',
-    roughness: 0.92,
+    color: '#8e7562',
+    roughness: 0.94,
     metalness: 0.0,
   });
 
-  const treeCanopyGeo = createLayeredPineCanopyGeometry();
-  const treeTrunkGeo = new THREE.CylinderGeometry(0.22, 0.34, 2.8, 7);
-  treeTrunkGeo.translate(0, 1.2, 0);
-  const shrubGeo = createShrubGeometry();
+  let disposed = false;
+  void loadPBRTextureSet('bark_brown_02').then((set) => {
+    if (disposed || !set) return;
+    trunkMaterial.map = set.albedo;
+    trunkMaterial.normalMap = set.normal;
+    trunkMaterial.roughnessMap = set.roughness;
+    trunkMaterial.color.set('#d2bfb0');
+    trunkMaterial.needsUpdate = true;
+  });
+
+  const treeCanopyGeo = createCrossedBoughTreeGeometry();
+  const treeTrunkGeo = new THREE.CylinderGeometry(0.18, 0.34, 4.4, 8);
+  treeTrunkGeo.translate(0, 2.0, 0);
+  const shrubGeo = createCrossedShrubGeometry();
 
   return {
     canopyMaterial,
@@ -213,6 +349,8 @@ export function createFoliageController(): FoliageController {
       uniforms.uSssColor.value.set(sssHex);
     },
     dispose(): void {
+      disposed = true;
+      boughTex.dispose();
       canopyMaterial.dispose();
       trunkMaterial.dispose();
       treeCanopyGeo.dispose();
