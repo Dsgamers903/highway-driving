@@ -1,0 +1,259 @@
+// Shared automotive PBR materials including Clearcoat Metallic Flake paint
+// with procedural micro-flake normal and subtle carbon weave textures.
+
+import * as THREE from 'three';
+
+function createMetallicFlakeNormalMap(size = 256): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d')!;
+  const img = ctx.createImageData(size, size);
+  const data = img.data;
+
+  // Deterministic pseudo-random metallic flake micro-normals
+  let seed = 1337;
+  const rand = (): number => {
+    seed = (seed * 16807) % 2147483647;
+    return (seed - 1) / 2147483646;
+  };
+
+  for (let i = 0; i < size * size; i += 1) {
+    const isFlake = rand() > 0.62;
+    const tiltX = isFlake ? (rand() - 0.5) * 0.42 : (rand() - 0.5) * 0.04;
+    const tiltY = isFlake ? (rand() - 0.5) * 0.42 : (rand() - 0.5) * 0.04;
+    const nz = Math.sqrt(Math.max(0.01, 1 - tiltX * tiltX - tiltY * tiltY));
+
+    const idx = i * 4;
+    data[idx] = Math.round((tiltX * 0.5 + 0.5) * 255);
+    data[idx + 1] = Math.round((tiltY * 0.5 + 0.5) * 255);
+    data[idx + 2] = Math.round((nz * 0.5 + 0.5) * 255);
+    data[idx + 3] = 255;
+  }
+
+  ctx.putImageData(img, 0, 0);
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.repeat.set(9, 9);
+  tex.colorSpace = THREE.NoColorSpace;
+  return tex;
+}
+
+function createCarbonWeaveTexture(size = 128): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d')!;
+  ctx.fillStyle = '#181b1f';
+  ctx.fillRect(0, 0, size, size);
+
+  const cell = 8;
+  for (let y = 0; y < size; y += cell) {
+    for (let x = 0; x < size; x += cell) {
+      const alt = ((x / cell) + (y / cell)) % 2 === 0;
+      ctx.fillStyle = alt ? '#23282e' : '#14171a';
+      ctx.fillRect(x, y, cell - 1, cell - 1);
+      ctx.fillStyle = alt ? '#2d333b' : '#1c2026';
+      ctx.fillRect(x + 1, y + 1, cell - 3, 2);
+    }
+  }
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.repeat.set(8, 8);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+export interface AutomotiveMaterialLibrary {
+  readonly paint: THREE.MeshPhysicalMaterial;
+  readonly secondaryPaint: THREE.MeshPhysicalMaterial;
+  readonly glass: THREE.MeshPhysicalMaterial;
+  readonly carbon: THREE.MeshStandardMaterial;
+  readonly darkTrim: THREE.MeshStandardMaterial;
+  readonly chrome: THREE.MeshStandardMaterial;
+  readonly goldAnodized: THREE.MeshStandardMaterial;
+  readonly alloyRim: THREE.MeshStandardMaterial;
+  readonly brakeDisc: THREE.MeshStandardMaterial;
+  readonly caliper: THREE.MeshStandardMaterial;
+  readonly tire: THREE.MeshStandardMaterial;
+  readonly headlight: THREE.MeshStandardMaterial;
+  readonly taillight: THREE.MeshStandardMaterial;
+  readonly indicatorAmber: THREE.MeshStandardMaterial;
+  setEnvMap(envMap: THREE.Texture | null): void;
+  setBraking(isBraking: boolean): void;
+  dispose(): void;
+}
+
+export function createAutomotiveMaterials(
+  primaryHex: string,
+  secondaryHex: string,
+): AutomotiveMaterialLibrary {
+  const flakeNormal = createMetallicFlakeNormalMap();
+  const carbonMap = createCarbonWeaveTexture();
+
+  // Clearcoat Metallic Flake automotive paint
+  const paint = new THREE.MeshPhysicalMaterial({
+    color: new THREE.Color(primaryHex),
+    metalness: 0.72,
+    roughness: 0.24,
+    clearcoat: 1.0,
+    clearcoatRoughness: 0.055,
+    normalMap: flakeNormal,
+    normalScale: new THREE.Vector2(0.18, 0.18),
+    reflectivity: 0.95,
+    envMapIntensity: 1.35,
+  });
+
+  const secondaryPaint = new THREE.MeshPhysicalMaterial({
+    color: new THREE.Color(secondaryHex),
+    metalness: 0.65,
+    roughness: 0.26,
+    clearcoat: 0.95,
+    clearcoatRoughness: 0.07,
+    normalMap: flakeNormal,
+    normalScale: new THREE.Vector2(0.14, 0.14),
+    envMapIntensity: 1.25,
+  });
+
+  const glass = new THREE.MeshPhysicalMaterial({
+    color: new THREE.Color('#132331'),
+    metalness: 0.1,
+    roughness: 0.04,
+    clearcoat: 1.0,
+    clearcoatRoughness: 0.03,
+    transparent: true,
+    opacity: 0.82,
+    reflectivity: 1.0,
+    envMapIntensity: 1.65,
+  });
+
+  const carbon = new THREE.MeshStandardMaterial({
+    map: carbonMap,
+    color: '#d8dee6',
+    roughness: 0.42,
+    metalness: 0.32,
+  });
+
+  const darkTrim = new THREE.MeshStandardMaterial({
+    color: '#171a1f',
+    roughness: 0.72,
+    metalness: 0.18,
+  });
+
+  const chrome = new THREE.MeshStandardMaterial({
+    color: '#e5ebf2',
+    roughness: 0.12,
+    metalness: 0.95,
+    envMapIntensity: 1.4,
+  });
+
+  const goldAnodized = new THREE.MeshStandardMaterial({
+    color: '#d4a64a',
+    roughness: 0.26,
+    metalness: 0.88,
+    envMapIntensity: 1.25,
+  });
+
+  const alloyRim = new THREE.MeshStandardMaterial({
+    color: '#c9d1da',
+    roughness: 0.22,
+    metalness: 0.86,
+    envMapIntensity: 1.25,
+  });
+
+  const brakeDisc = new THREE.MeshStandardMaterial({
+    color: '#8c949e',
+    roughness: 0.35,
+    metalness: 0.85,
+  });
+
+  const caliper = new THREE.MeshStandardMaterial({
+    color: '#d62828',
+    roughness: 0.32,
+    metalness: 0.3,
+  });
+
+  const tire = new THREE.MeshStandardMaterial({
+    color: '#17191c',
+    roughness: 0.88,
+    metalness: 0.04,
+  });
+
+  const headlight = new THREE.MeshStandardMaterial({
+    color: '#fffdf2',
+    emissive: '#fff4cf',
+    emissiveIntensity: 0.9,
+    roughness: 0.15,
+    metalness: 0.2,
+  });
+
+  const taillight = new THREE.MeshStandardMaterial({
+    color: '#7a0e12',
+    emissive: '#ff1f29',
+    emissiveIntensity: 0.55,
+    roughness: 0.2,
+    metalness: 0.1,
+  });
+
+  const indicatorAmber = new THREE.MeshStandardMaterial({
+    color: '#ff9d24',
+    emissive: '#ff8a00',
+    emissiveIntensity: 0.35,
+    roughness: 0.25,
+  });
+
+  const allMaterials: THREE.Material[] = [
+    paint,
+    secondaryPaint,
+    glass,
+    carbon,
+    darkTrim,
+    chrome,
+    goldAnodized,
+    alloyRim,
+    brakeDisc,
+    caliper,
+    tire,
+    headlight,
+    taillight,
+    indicatorAmber,
+  ];
+
+  return {
+    paint,
+    secondaryPaint,
+    glass,
+    carbon,
+    darkTrim,
+    chrome,
+    goldAnodized,
+    alloyRim,
+    brakeDisc,
+    caliper,
+    tire,
+    headlight,
+    taillight,
+    indicatorAmber,
+    setEnvMap(envMap: THREE.Texture | null): void {
+      paint.envMap = envMap;
+      secondaryPaint.envMap = envMap;
+      glass.envMap = envMap;
+      chrome.envMap = envMap;
+      alloyRim.envMap = envMap;
+      goldAnodized.envMap = envMap;
+      paint.needsUpdate = true;
+      glass.needsUpdate = true;
+    },
+    setBraking(isBraking: boolean): void {
+      taillight.emissiveIntensity = isBraking ? 2.4 : 0.55;
+    },
+    dispose(): void {
+      flakeNormal.dispose();
+      carbonMap.dispose();
+      for (const m of allMaterials) m.dispose();
+    },
+  };
+}
