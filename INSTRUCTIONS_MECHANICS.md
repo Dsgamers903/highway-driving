@@ -1,6 +1,12 @@
 # Mechanics & Physics Agent — Build Instructions
 **Project:** highway-driving-sim | **Agent:** Codex (Mechanics) | **Parallel agent:** Visuals (Antigravity)
 
+> **Before further physics or track changes, read:**
+> - `docs/references/README.md` (Mechanics section, `D:\refs\` clone commands, license policy)
+> - `docs/references/mechanics/PHYSICS.md` (tyres, load transfer, drivetrain, rail impulse response, boost separation, regression checks)
+> - `docs/references/mechanics/WORLD_GENERATION.md` (shared datum: **sea level = y 0**, road **`y ∈ [6, 30] m`**, grade ≤ 10–12%)
+> - Skills: `.agents/skills/racing-physics/SKILL.md` and `.agents/skills/track-world-generation/SKILL.md` (invoke with `$racing-physics` / `$track-world-generation`)
+
 ---
 
 ## 1. Current setup (read first)
