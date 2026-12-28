@@ -18,6 +18,7 @@ export interface PreviewController {
   setVehicle: (v: 'car' | 'bike') => void;
   setPreset: (preset: PresetId) => void;
   setCameraView: (view: 'chase' | 'rear34' | 'front34' | 'side') => void;
+  setOrbitCamera: (yaw: number, pitch: number, distance: number) => void;
   setDistance: (meters: number) => void;
   setBraking: (braking: boolean | null) => void;
   setPaused: (paused: boolean) => void;
@@ -79,12 +80,17 @@ export function mountVisualsPreview(container: HTMLElement): PreviewController {
     applyVisualPreset(visuals, preset);
   };
 
+  const setOrbitCamera = (yaw: number, pitch: number, distance: number): void => {
+    rig?.setOrbitState(yaw, pitch, distance);
+  };
+
   mkBtn('Chill Morning', () => setPreset('chill-morning'));
   mkBtn('Night Dystopian', () => setPreset('night-dystopian'));
   mkBtn('Japanese Spring', () => setPreset('japanese-spring'));
   mkBtn('Car', () => setVehicle('car'));
   mkBtn('Bike', () => setVehicle('bike'));
   mkBtn('Chase', () => setCameraView('chase'));
+  mkBtn('Free Cam (C)', () => rig?.toggleMode());
   mkBtn('Front 3/4', () => setCameraView('front34'));
   mkBtn('Rear 3/4', () => setCameraView('rear34'));
   mkBtn('Side', () => setCameraView('side'));
@@ -105,7 +111,8 @@ export function mountVisualsPreview(container: HTMLElement): PreviewController {
     }
     render(visuals, telemetry, paused ? 0.016 : dt);
 
-    info.textContent = `${visuals.getPreset()} · ${telemetry.vehicleType.toUpperCase()} · ${Math.round(telemetry.speedKmh)} km/h · G${telemetry.gear} · lean ${((telemetry.leanAngle * 180) / Math.PI).toFixed(0)}°${telemetry.isBraking ? ' · BRAKE' : ''}`;
+    const camLabel = rig?.getMode() === 'orbit' ? 'ORBIT' : 'CHASE';
+    info.textContent = `${visuals.getPreset()} · ${camLabel} · ${telemetry.vehicleType.toUpperCase()} · ${Math.round(telemetry.speedKmh)} km/h · G${telemetry.gear} · lean ${((telemetry.leanAngle * 180) / Math.PI).toFixed(0)}°${telemetry.isBraking ? ' · BRAKE' : ''}`;
   };
 
   rafId = requestAnimationFrame(loop);
@@ -115,6 +122,7 @@ export function mountVisualsPreview(container: HTMLElement): PreviewController {
     setVehicle,
     setPreset,
     setCameraView,
+    setOrbitCamera,
     setDistance,
     setBraking: (b) => driver.setBrakingOverride(b),
     setPaused: (p) => {
