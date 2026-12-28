@@ -42,6 +42,7 @@ export interface Telemetry {
 }
 
 export interface SimulationState extends VehicleState {
+  boostLevel: number;
   lateralSpeed: number;
   yawRate: number;
   rpm: number;

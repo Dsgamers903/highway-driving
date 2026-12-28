@@ -62,7 +62,7 @@ for (let frame = 0; frame < 600; frame++) {
     ['asphalt', 'shoulder', 'offroad'].includes(telemetry.surfaceType), `Telemetry range at frame ${frame}`);
   const q = telemetry.rotation;
   assert(Math.abs(Math.hypot(q.x, q.y, q.z, q.w) - 1) < 1e-6, `Quaternion at frame ${frame}`);
-  if (telemetry.speedKmh > 240 || telemetry.normalizedSpeed > 1.000001 || Math.abs(telemetry.steerAngle) > 1.000001) {
+  if (telemetry.speedKmh > 280 || telemetry.normalizedSpeed > 1.000001 || Math.abs(telemetry.steerAngle) > 1.000001) {
     throw new Error(`Unstable state at frame ${frame}`);
   }
   if (engine.getActiveTrackChunks().length === 0) throw new Error(`Missing track at frame ${frame}`);
@@ -109,7 +109,18 @@ if (Math.hypot(end.pos.x - start.pos.x, end.pos.y - start.pos.y, end.pos.z - sta
 }
 assert(Math.hypot(end.tangent.x - start.tangent.x, end.tangent.y - start.tangent.y,
   end.tangent.z - start.tangent.z) < 1e-8 && Math.abs(end.bankAngle - start.bankAngle) < 1e-8 &&
-  Math.abs(end.roadWidth - start.roadWidth) < 1e-8, 'Track seam orientation failed');
+  Math.abs(end.roadWidth - start.roadWidth) < 1e-8 &&
+  Math.abs(end.shoulderWidth - start.shoulderWidth) < 1e-8, 'Track seam orientation failed');
+for (let id = -150; id <= 150; id++) {
+  const chunk = generateChunk(id), next = generateChunk(id + 1);
+  const p = chunk.points.at(-1)!, q = next.points[0];
+  assert(keys(p) === keys(q) && JSON.stringify(p) === JSON.stringify(q), `Seam mismatch at ${id}`);
+  for (let s = id * CHUNK_LENGTH; s < (id + 1) * CHUNK_LENGTH; s += 2) {
+    const sample = sampleTrack(s);
+    assert(sample.pos.y >= 6 && sample.pos.y <= 30 &&
+      Math.abs(sample.tangent.y / sample.tangent.z) <= 0.12, `Elevation or grade at ${s}`);
+  }
+}
 const point = sampleTrack(20);
 const rightX = -point.tangent.z / Math.hypot(point.tangent.x, point.tangent.z);
 const rightZ = point.tangent.x / Math.hypot(point.tangent.x, point.tangent.z);
@@ -123,14 +134,37 @@ const railState: SimulationState = {
   x: point.pos.x + rightX * 15, y: 0, z: point.pos.z + rightZ * 15,
   heading: Math.atan2(-point.tangent.x, -point.tangent.z) - 0.4,
   speed: 20, steerAngle: 0, leanAngle: 0, pitchAngle: 0, wheelSpin: 0, distanceTraveled: 0,
-  lateralSpeed: 0, yawRate: 0, rpm: 0.5, gear: 2, longitudinalG: 0, lateralG: 0,
+  lateralSpeed: 0, yawRate: 0, boostLevel: 0, rpm: 0.5, gear: 2, longitudinalG: 0, lateralG: 0,
   isBraking: false, isDrifting: false, surfaceType: 'offroad',
   suspensionCompression: [0.35, 0.35, 0.35, 0.35], suspensionVelocity: [0, 0, 0, 0],
 };
-const contact = resolveCollision(railState, carConfig, track);
-if (Math.abs(contact.offset) > contact.point.roadWidth / 2 + contact.point.shoulderWidth ||
-    railState.speed >= 20) throw new Error('Guardrail failed to constrain and scrape vehicle');
-assert(railState.speed > 15 && railState.speed < 20, 'Glancing scrape lost excessive speed');
+const roadHeading = Math.atan2(-point.tangent.x, -point.tangent.z);
+function impact(degrees: number): SimulationState {
+  const state = { ...railState, heading: roadHeading - degrees * Math.PI / 180 };
+  const heading = state.heading;
+  const contact = resolveCollision(state, carConfig, track);
+  assert(Math.abs(contact.offset) <= contact.point.roadWidth / 2 + contact.point.shoulderWidth &&
+    state.heading === heading && Number.isFinite(state.speed) && Number.isFinite(state.lateralSpeed),
+    `Rail contact failed at ${degrees} degrees`);
+  return state;
+}
+function alongRoad(state: SimulationState): number {
+  const dx = -Math.sin(state.heading) * state.speed + Math.cos(state.heading) * state.lateralSpeed;
+  const dz = -Math.cos(state.heading) * state.speed - Math.sin(state.heading) * state.lateralSpeed;
+  return dx * point.tangent.x + dz * point.tangent.z;
+}
+const glance = impact(15), moderate = impact(45), headOn = impact(88);
+assert(alongRoad(glance) > 18 && alongRoad(moderate) < alongRoad(glance) &&
+  alongRoad(headOn) < 2, 'Rail impulse or friction response failed');
+const scrape = impact(15);
+for (let i = 0; i < 120; i++) {
+  const location = track.locate(scrape.x, scrape.z);
+  stepCar(scrape, { ...idleInput(), throttle: 0.3, steer: 0.3 }, location, 1 / 60);
+  const contact = resolveCollision(scrape, carConfig, track);
+  assert(Math.abs(contact.offset) <= contact.point.roadWidth / 2 + contact.point.shoulderWidth &&
+    Number.isFinite(scrape.speed) && Math.abs(scrape.speed) < 60, 'Repeated contact unstable');
+}
+assert(track.locate(scrape.x, scrape.z).offset < point.roadWidth / 2, 'Vehicle could not steer away');
 
 // Verify suspension load transfer, shifting, drift and surface-dependent resistance.
 const flatLocation = { ...atOffset(0), point: { ...point, tangent: { ...point.tangent, y: 0 } } };
@@ -164,9 +198,30 @@ for (let i = 0; i < 30; i++) stepBike(bike, { ...idleInput(), steer: 0.6 }, flat
 assert(bike.leanAngle > 0 && bike.leanAngle <= Math.PI / 4 &&
   bike.suspensionCompression.length === 2, 'Bike lean or suspension failed');
 const boosted = freshState(), normal = freshState();
-stepCar(boosted, { ...straight, boost: true }, flatLocation, 1 / 60);
-stepCar(normal, straight, flatLocation, 1 / 60);
-assert(boosted.speed > normal.speed, 'Boost failed');
+normal.speed = boosted.speed = 0;
+let accelerationRatio = 0;
+for (let i = 0; i < 1800; i++) {
+  stepCar(boosted, { ...straight, boost: true }, flatLocation, 1 / 60);
+  stepCar(normal, straight, flatLocation, 1 / 60);
+  if (i === 59) {
+    accelerationRatio = boosted.speed / normal.speed;
+    assert(accelerationRatio > 1.4, 'Boost acceleration too weak');
+  }
+}
+assert(boosted.speed > normal.speed * 1.15 && boosted.speed <= carConfig.maxSpeed * 1.180001,
+  'Boost top speed too low or too high');
+const releaseSpeed = boosted.speed;
+stepCar(boosted, straight, flatLocation, 1 / 60);
+assert(boosted.speed < releaseSpeed && boosted.speed > normal.speed, 'Boost release snapped speed');
+const boostedBike = { ...freshState(), speed: 0, suspensionCompression: [0.35, 0.35], suspensionVelocity: [0, 0] };
+const normalBike = { ...boostedBike, suspensionCompression: [0.35, 0.35], suspensionVelocity: [0, 0] };
+for (let i = 0; i < 1800; i++) {
+  stepBike(boostedBike, { ...straight, boost: true }, flatLocation, 1 / 60);
+  stepBike(normalBike, straight, flatLocation, 1 / 60);
+}
+assert(boostedBike.speed > normalBike.speed * 1.15 && boostedBike.speed * 3.6 < 280, 'Bike boost top speed failed');
 if (applyDeadzone(0.1) !== 0 || applyDeadzone(1) !== 1) throw new Error('Gamepad deadzone failed');
 console.log(`Physics passed 600 frames; peak speed ${maxSpeed.toFixed(1)} km/h.`);
 console.log(`Vehicle peaks: car ${peakByVehicle.car.toFixed(1)} km/h, bike ${peakByVehicle.bike.toFixed(1)} km/h. Regression checks passed.`);
+console.log(`Flat-road car top speed: normal ${(normal.speed * 3.6).toFixed(1)} km/h, boost ${(releaseSpeed * 3.6).toFixed(1)} km/h.`);
+console.log(`Flat-road bike top speed: normal ${(normalBike.speed * 3.6).toFixed(1)} km/h, boost ${(boostedBike.speed * 3.6).toFixed(1)} km/h. Car 1s boost speed ratio: ${accelerationRatio.toFixed(2)}x.`);

@@ -20,7 +20,7 @@ function createState(vehicle: VehicleId, s = 4): SimulationState {
     heading: Math.atan2(-point.tangent.x, -point.tangent.z),
     speed: 0, steerAngle: 0, leanAngle: 0, pitchAngle: 0,
     wheelSpin: 0, distanceTraveled: 0,
-    lateralSpeed: 0, yawRate: 0, rpm: 0.22, gear: 1,
+    lateralSpeed: 0, yawRate: 0, boostLevel: 0, rpm: 0.22, gear: 1,
     longitudinalG: 0, lateralG: 0, isBraking: false, isDrifting: false,
     surfaceType: 'asphalt',
     suspensionCompression: Array<number>(count).fill(0.35),

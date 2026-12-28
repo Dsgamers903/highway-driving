@@ -1,4 +1,4 @@
-import { BIKE_PHYSICS_CONFIG } from '../../vehicles/bikeModel';
+import { BIKE_PHYSICS_CONFIG } from './config';
 import type { DriverInput } from '../input';
 import type { SimulationState } from '../types';
 import type { TrackLocation } from '../trackGenerator';
