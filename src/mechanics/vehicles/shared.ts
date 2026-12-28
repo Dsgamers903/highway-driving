@@ -1,0 +1,130 @@
+import type { VehiclePhysicsConfig } from '../../core/types';
+import type { DriverInput } from '../input';
+import type { SimulationState } from '../types';
+import type { TrackLocation } from '../trackGenerator';
+import { approach, clamp } from '../types';
+
+export interface VehicleTuning {
+  grip: number;
+  handbrakeGrip: number;
+  suspensionRate: number;
+  suspensionDamping: number;
+  bike: boolean;
+}
+
+const G = 9.81;
+const GEAR_RATIOS = [3.6, 2.35, 1.72, 1.32, 1.04, 0.82];
+
+function transmission(state: SimulationState, config: VehiclePhysicsConfig, throttle: number, dt: number): number {
+  const speedRatio = clamp(Math.abs(state.speed) / config.maxSpeed, 0, 1);
+  // Gear change thresholds follow the relative speed range of each vehicle.
+  const thresholds = [0.14, 0.27, 0.42, 0.59, 0.78];
+  let gear = clamp(state.gear, 1, GEAR_RATIOS.length);
+  if (state.speed < 0) gear = 1;
+  else if (gear < 6 && speedRatio > thresholds[gear - 1] + 0.015) gear++;
+  else if (gear > 1 && speedRatio < thresholds[gear - 2] - 0.025) gear--;
+  state.gear = gear;
+  const lower = gear === 1 ? 0 : thresholds[gear - 2];
+  const upper = gear === 6 ? 1 : thresholds[gear - 1];
+  const rpmTarget = clamp(0.22 + 0.76 * (speedRatio - lower) / (upper - lower) + 0.035 * throttle, 0.2, 1);
+  state.rpm = approach(state.rpm, rpmTarget, 12, dt);
+  return GEAR_RATIOS[gear - 1] / GEAR_RATIOS[0];
+}
+
+function updateSuspension(state: SimulationState, tuning: VehicleTuning, dt: number): void {
+  const longitudinal = clamp(state.longitudinalG, -3, 3);
+  const lateral = clamp(state.lateralG, -3, 3);
+  // Positive longitudinal G loads the rear. Positive lateral G loads the right.
+  const targets = tuning.bike
+    ? [0.35 - longitudinal * 0.14, 0.35 + longitudinal * 0.14]
+    : [
+      0.35 - longitudinal * 0.12 - lateral * 0.11,
+      0.35 - longitudinal * 0.12 + lateral * 0.11,
+      0.35 + longitudinal * 0.12 - lateral * 0.11,
+      0.35 + longitudinal * 0.12 + lateral * 0.11,
+    ];
+  for (let i = 0; i < targets.length; i++) {
+    const target = clamp(targets[i], 0.03, 0.95);
+    const velocity = state.suspensionVelocity[i] +
+      ((target - state.suspensionCompression[i]) * tuning.suspensionRate -
+        state.suspensionVelocity[i] * tuning.suspensionDamping) * dt;
+    state.suspensionVelocity[i] = velocity;
+    state.suspensionCompression[i] = clamp(state.suspensionCompression[i] + velocity * dt, 0, 1);
+  }
+}
+
+export function stepDynamics(
+  state: SimulationState,
+  input: DriverInput,
+  config: VehiclePhysicsConfig,
+  tuning: VehicleTuning,
+  location: TrackLocation,
+  dt: number,
+): void {
+  const throttle = clamp(input.throttle, 0, 1);
+  const brake = clamp(input.brake, 0, 1);
+  const steer = clamp(input.steer, -1, 1);
+  const oldSpeed = state.speed;
+  const grip = state.surfaceType === 'asphalt' ? 1 : state.surfaceType === 'shoulder' ? 0.7 : 0.4;
+  const resistance = state.surfaceType === 'asphalt' ? 1 : state.surfaceType === 'shoulder' ? 2.3 : 4;
+  const gearTorque = transmission(state, config, throttle, dt);
+  const speedRatio = clamp(Math.abs(state.speed) / config.maxSpeed, 0, 1);
+  let acceleration = 0;
+  state.isBraking = brake > 0.05 || input.handbrake;
+  if (input.handbrake) {
+    acceleration = -Math.sign(state.speed) * config.handbrakeDeceleration;
+  } else if (brake > 0) {
+    acceleration = state.speed > 0.15
+      ? -config.brakeDeceleration * brake
+      : -config.acceleration * 0.45 * brake;
+  } else if (throttle > 0) {
+    acceleration = state.speed < -0.15 ? config.brakeDeceleration * throttle
+      : config.acceleration * throttle * (1 - 0.55 * speedRatio) *
+        (0.85 + 0.15 * gearTorque) * (input.boost ? 1.16 : 1);
+  } else {
+    const drag = (config.coastDrag + Math.abs(state.speed) * 0.05) * resistance;
+    acceleration = -Math.sign(state.speed) * Math.min(drag, Math.abs(state.speed) / dt);
+  }
+  // Gravity along the road tangent gives hills a consistent effect.
+  acceleration -= G * location.point.tangent.y;
+  let nextSpeed = state.speed + acceleration * dt;
+  if (input.handbrake && Math.sign(nextSpeed) !== Math.sign(state.speed)) nextSpeed = 0;
+  if (brake > 0 && state.speed > 0.15) nextSpeed = Math.max(0, nextSpeed);
+  if (throttle > 0 && state.speed < -0.15) nextSpeed = Math.min(0, nextSpeed);
+  state.speed = clamp(nextSpeed, -config.maxReverseSpeed, config.maxSpeed);
+  state.longitudinalG = clamp((state.speed - oldSpeed) / dt / G, -3, 3);
+
+  const sensitivity = 1 / (1 + (Math.abs(state.speed) / 12) ** 2);
+  const targetSteer = steer * config.maxSteerAngle * sensitivity;
+  state.steerAngle = approach(state.steerAngle, targetSteer, config.steerSpeed * 2.4, dt);
+  const requestedYaw = state.speed / config.wheelbase * Math.tan(state.steerAngle);
+  const maxLateral = tuning.grip * grip * G * (input.handbrake ? tuning.handbrakeGrip : 1);
+  const maxYaw = maxLateral / Math.max(1, Math.abs(state.speed));
+  const targetYaw = clamp(requestedYaw, -maxYaw, maxYaw);
+  state.yawRate = approach(state.yawRate, targetYaw, tuning.bike ? 12 : 8, dt);
+  state.lateralG = clamp(state.speed * state.yawRate / G, -3, 3);
+  const excess = requestedYaw - targetYaw;
+  const slipTarget = clamp(excess * Math.abs(state.speed) * (input.handbrake ? 0.9 : 0.45), -10, 10);
+  state.lateralSpeed = approach(state.lateralSpeed, slipTarget, grip * 4, dt);
+  state.isDrifting = Math.abs(state.lateralSpeed) > 1.5 ||
+    (input.handbrake && Math.abs(state.speed) > 7 && Math.abs(steer) > 0.15);
+
+  const midHeading = state.heading + state.yawRate * dt * 0.5;
+  state.heading = wrapAngle(state.heading + state.yawRate * dt);
+  state.x += (-Math.sin(midHeading) * state.speed + Math.cos(midHeading) * state.lateralSpeed) * dt;
+  state.z += (-Math.cos(midHeading) * state.speed - Math.sin(midHeading) * state.lateralSpeed) * dt;
+  state.distanceTraveled += Math.hypot(state.speed, state.lateralSpeed) * dt;
+  state.wheelSpin += state.speed / (tuning.bike ? 0.33 : 0.36) * dt;
+  const leanLimit = tuning.bike ? Math.PI / 4 : config.maxLeanAngle;
+  const leanTarget = tuning.bike
+    ? clamp(Math.atan(state.lateralG), -leanLimit, leanLimit)
+    : clamp(state.lateralG * leanLimit, -leanLimit, leanLimit);
+  state.leanAngle = approach(state.leanAngle, leanTarget, tuning.bike ? 9 : 7, dt);
+  const pitchTarget = clamp(state.longitudinalG * (tuning.bike ? 0.035 : 0.022), -0.065, tuning.bike ? 0.07 : 0.045);
+  state.pitchAngle = approach(state.pitchAngle, pitchTarget, 8, dt);
+  updateSuspension(state, tuning, dt);
+}
+
+export function wrapAngle(angle: number): number {
+  return Math.atan2(Math.sin(angle), Math.cos(angle));
+}
