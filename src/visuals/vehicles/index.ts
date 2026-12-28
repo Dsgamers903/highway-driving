@@ -31,17 +31,18 @@ export function createVehicleVisualManager(scene: THREE.Scene): VehicleVisualMan
   scene.add(bike.root);
   bike.root.visible = false;
 
-  // Real-time dynamic CubeCamera for crisp paint & glass reflections
-  const cubeRT = new THREE.WebGLCubeRenderTarget(128, {
+  // Real-time 256px HalfFloat CubeCamera for crisp, non-pixelated paint & glass reflections
+  const cubeRT = new THREE.WebGLCubeRenderTarget(256, {
     generateMipmaps: true,
     minFilter: THREE.LinearMipmapLinearFilter,
+    magFilter: THREE.LinearFilter,
     type: THREE.HalfFloatType,
   });
   const cubeCamera = new THREE.CubeCamera(0.4, 800, cubeRT);
   scene.add(cubeCamera);
 
   let frameCounter = 0;
-  let lastReflectPos = new THREE.Vector3(99999, 99999, 99999);
+  const lastReflectPos = new THREE.Vector3(99999, 99999, 99999);
   let hasDynamicEnv = false;
 
   return {
@@ -79,8 +80,8 @@ export function createVehicleVisualManager(scene: THREE.Scene): VehicleVisualMan
       if (config.enableDynamicReflections) {
         const curPos = active.root.position;
         const movedSq = curPos.distanceToSquared(lastReflectPos);
-        // Refresh cubemap periodically or when vehicle moves substantially
-        if (!hasDynamicEnv || frameCounter % 18 === 0 || movedSq > 25) {
+        // Smooth high-res update every 4 frames or 2m travel so reflections stay sharp and current
+        if (!hasDynamicEnv || frameCounter % 4 === 0 || movedSq > 4) {
           active.reflectTarget.getWorldPosition(cubeCamera.position);
           const prevVis = active.root.visible;
           active.root.visible = false;

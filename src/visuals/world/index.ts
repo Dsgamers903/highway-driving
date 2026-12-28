@@ -1,11 +1,14 @@
-// World chunk visual manager: owns shared road/terrain/foliage materials
-// and syncs Three.js meshes cleanly with incoming TrackChunk[] arrays.
+// World chunk visual manager: owns shared photo-scanned PBR materials,
+// animated sea-level (y = 0) Fresnel ocean shader with road-corridor safety
+// masking so water NEVER covers roads or tunnels, and syncs TrackChunk meshes.
 
 import * as THREE from 'three';
 import type { TrackChunk } from '../types';
 import { createAsphaltPOMMaterial, type AsphaltMaterialController } from './asphaltShader';
+import { loadPBRTextureSet } from './assetLibrary';
 import { createFoliageController, type FoliageController } from './foliage';
 import { buildTrackChunkVisual, type RoadChunkMaterials } from './roadBuilder';
+import { SEA_LEVEL_Y } from './terrainField';
 import { createTriplanarTerrainMaterial, type TerrainMaterialController } from './terrainShader';
 
 export interface WorldVisualManager {
@@ -31,6 +34,70 @@ export interface WorldVisualManager {
   dispose(): void;
 }
 
+function createOceanWaterMaterial(): THREE.ShaderMaterial {
+  return new THREE.ShaderMaterial({
+    uniforms: {
+      uTime: { value: 0 },
+      uWaterColor: { value: new THREE.Color('#1d5678') },
+      uHorizonColor: { value: new THREE.Color('#dce9f2') },
+      uSunDir: { value: new THREE.Vector3(0.42, 0.34, -0.84).normalize() },
+      uSunColor: { value: new THREE.Color('#ffebc2') },
+      uPlayerPos: { value: new THREE.Vector3(0, 12, 0) },
+      uRoadSafeX: { value: 0 },
+      uRoadMinY: { value: 12 },
+    },
+    vertexShader: /* glsl */ `
+      varying vec3 vWorldPos;
+      void main() {
+        vec4 wp = modelMatrix * vec4(position, 1.0);
+        vWorldPos = wp.xyz;
+        gl_Position = projectionMatrix * viewMatrix * wp;
+      }
+    `,
+    fragmentShader: /* glsl */ `
+      uniform float uTime;
+      uniform vec3 uWaterColor;
+      uniform vec3 uHorizonColor;
+      uniform vec3 uSunDir;
+      uniform vec3 uSunColor;
+      uniform vec3 uPlayerPos;
+      uniform float uRoadSafeX;
+      uniform float uRoadMinY;
+
+      varying vec3 vWorldPos;
+
+      void main() {
+        // Keep ocean strictly on the distant coastal side (+X) whenever nearby road approaches sea level
+        float lateralFromRoad = vWorldPos.x - uRoadSafeX;
+        if (lateralFromRoad < 18.0 || (uRoadMinY < 2.2 && lateralFromRoad < 85.0)) {
+          discard;
+        }
+
+        vec3 V = normalize(cameraPosition - vWorldPos);
+        float w1 = sin(vWorldPos.x * 0.14 + uTime * 1.1 + vWorldPos.z * 0.08);
+        float w2 = cos(vWorldPos.x * 0.07 - uTime * 0.85 + vWorldPos.z * 0.19);
+        vec3 N = normalize(vec3(w1 * 0.045, 1.0, w2 * 0.045));
+
+        float fresnel = pow(1.0 - max(dot(N, V), 0.0), 3.6);
+        vec3 H = normalize(normalize(uSunDir) + V);
+        float sunSpec = pow(max(dot(N, H), 0.0), 140.0) * 0.95;
+
+        vec3 col = mix(uWaterColor, uHorizonColor * 0.72, fresnel * 0.65) + uSunColor * sunSpec;
+
+        // Soft shoreline edge fade + far horizon fog
+        float edgeFade = smoothstep(18.0, 48.0, lateralFromRoad);
+        float dist = length(cameraPosition - vWorldPos);
+        float fogAmt = smoothstep(140.0, 580.0, dist);
+        col = mix(col, uHorizonColor, max(fogAmt, 1.0 - edgeFade * 0.99));
+
+        gl_FragColor = vec4(col, edgeFade);
+      }
+    `,
+    transparent: true,
+    depthWrite: true,
+  });
+}
+
 export function createWorldVisualManager(scene: THREE.Scene): WorldVisualManager {
   const root = new THREE.Group();
   root.name = 'visuals-world-root';
@@ -40,19 +107,24 @@ export function createWorldVisualManager(scene: THREE.Scene): WorldVisualManager
   const terrain = createTriplanarTerrainMaterial();
   const foliage = createFoliageController();
 
-  // Mark shared instanced geometries so per-chunk disposal skips them
   foliage.treeCanopyGeo.userData.shared = true;
   foliage.treeTrunkGeo.userData.shared = true;
   foliage.shrubGeo.userData.shared = true;
 
   const guardrail = new THREE.MeshStandardMaterial({
-    color: '#c4ccd4',
-    roughness: 0.45,
-    metalness: 0.58,
+    color: '#c8d0d8',
+    roughness: 0.42,
+    metalness: 0.62,
   });
   const concrete = new THREE.MeshStandardMaterial({
-    color: '#8f8b83',
-    roughness: 0.9,
+    color: '#aba59c',
+    roughness: 0.88,
+    metalness: 0.04,
+    side: THREE.DoubleSide,
+  });
+  const tunnelInterior = new THREE.MeshStandardMaterial({
+    color: '#7a7874',
+    roughness: 0.92,
     metalness: 0.04,
     side: THREE.DoubleSide,
   });
@@ -65,8 +137,29 @@ export function createWorldVisualManager(scene: THREE.Scene): WorldVisualManager
   const tunnelLight = new THREE.MeshStandardMaterial({
     color: '#fff4d4',
     emissive: '#ffd285',
-    emissiveIntensity: 1.6,
+    emissiveIntensity: 1.65,
     roughness: 0.25,
+  });
+
+  // Bind real CC0 Poly Haven PBR textures onto guardrails & concrete structures asynchronously
+  let disposed = false;
+  void loadPBRTextureSet('metal_plate_02').then((set) => {
+    if (disposed || !set) return;
+    guardrail.map = set.albedo;
+    guardrail.normalMap = set.normal;
+    guardrail.roughnessMap = set.roughness;
+    guardrail.needsUpdate = true;
+  });
+  void loadPBRTextureSet('brushed_concrete').then((set) => {
+    if (disposed || !set) return;
+    concrete.map = set.albedo;
+    concrete.normalMap = set.normal;
+    concrete.roughnessMap = set.roughness;
+    concrete.needsUpdate = true;
+    tunnelInterior.map = set.albedo;
+    tunnelInterior.normalMap = set.normal;
+    tunnelInterior.roughnessMap = set.roughness;
+    tunnelInterior.needsUpdate = true;
   });
 
   const sharedMats: RoadChunkMaterials = {
@@ -74,21 +167,18 @@ export function createWorldVisualManager(scene: THREE.Scene): WorldVisualManager
     terrain: terrain.material,
     guardrail,
     concrete,
+    tunnelInterior,
     markerOrange,
     tunnelLight,
     foliage,
   };
 
-  // Distant sunlit coastal valley ocean plane for Big Sur horizon depth
-  const oceanGeo = new THREE.PlaneGeometry(1400, 1600);
+  // Animated Fresnel coastal ocean plane anchored strictly at sea level y = 0
+  const oceanGeo = new THREE.PlaneGeometry(1100, 1400);
   oceanGeo.rotateX(-Math.PI / 2);
-  const oceanMat = new THREE.MeshStandardMaterial({
-    color: '#326b91',
-    roughness: 0.22,
-    metalness: 0.55,
-  });
+  const oceanMat = createOceanWaterMaterial();
   const oceanMesh = new THREE.Mesh(oceanGeo, oceanMat);
-  oceanMesh.position.set(220, -14, 0);
+  oceanMesh.position.set(420, SEA_LEVEL_Y, -220);
   root.add(oceanMesh);
 
   const chunkGroups = new Map<number, THREE.Group>();
@@ -132,6 +222,23 @@ export function createWorldVisualManager(scene: THREE.Scene): WorldVisualManager
     }
   }
 
+  function computeMinRoadYNear(playerZ: number): { minY: number; roadX: number } {
+    let minY = 999;
+    let roadX = 0;
+    let closestDz = 999;
+    for (const chunk of lastChunks) {
+      for (const pt of chunk.points) {
+        const dz = Math.abs(pt.pos.z - playerZ);
+        if (dz < 160 && pt.pos.y < minY) minY = pt.pos.y;
+        if (dz < closestDz) {
+          closestDz = dz;
+          roadX = pt.pos.x;
+        }
+      }
+    }
+    return { minY: minY === 999 ? 12 : minY, roadX };
+  }
+
   return {
     root,
     asphalt,
@@ -168,11 +275,17 @@ export function createWorldVisualManager(scene: THREE.Scene): WorldVisualManager
       return lastChunks;
     },
     updateOceanCenter(playerPos: THREE.Vector3): void {
-      oceanMesh.position.set(playerPos.x + 260, -14, playerPos.z - 220);
+      const { minY, roadX } = computeMinRoadYNear(playerPos.z);
+      oceanMesh.position.set(roadX + 460, SEA_LEVEL_Y, playerPos.z - 220);
+      oceanMat.uniforms.uPlayerPos.value.copy(playerPos);
+      oceanMat.uniforms.uRoadSafeX.value = roadX;
+      oceanMat.uniforms.uRoadMinY.value = minY;
     },
     setOceanVisible(visible: boolean, colorHex?: string): void {
       oceanMesh.visible = visible;
-      if (colorHex) oceanMat.color.set(colorHex);
+      if (colorHex) {
+        oceanMat.uniforms.uWaterColor.value.set(colorHex);
+      }
     },
     setFoliageVisible(visible: boolean): void {
       foliageVisible = visible;
@@ -212,8 +325,10 @@ export function createWorldVisualManager(scene: THREE.Scene): WorldVisualManager
     },
     setTime(elapsedTime: number): void {
       foliage.setTime(elapsedTime);
+      oceanMat.uniforms.uTime.value = elapsedTime;
     },
     dispose(): void {
+      disposed = true;
       for (const grp of chunkGroups.values()) {
         root.remove(grp);
         disposeChunkGroup(grp);
@@ -228,9 +343,9 @@ export function createWorldVisualManager(scene: THREE.Scene): WorldVisualManager
       foliage.dispose();
       guardrail.dispose();
       concrete.dispose();
+      tunnelInterior.dispose();
       markerOrange.dispose();
       tunnelLight.dispose();
-      void lastChunks;
     },
   };
 }

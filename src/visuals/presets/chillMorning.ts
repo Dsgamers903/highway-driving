@@ -8,6 +8,7 @@ import { chillMorningEnvironment } from '../../environments/chillMorning';
 import { createSoftParticleTexture, type RenderPipeline } from '../pipeline';
 import type { GraphicsConfig } from '../types';
 import type { WorldVisualManager } from '../world';
+import { loadPresetHDRI } from '../world/assetLibrary';
 import type { ActivePresetRuntime, VisualPresetModule } from './types';
 
 function createGoldenHourSkyTexture(): THREE.CanvasTexture {
@@ -137,11 +138,17 @@ export const chillMorningPreset: VisualPresetModule = {
     scene.background = new THREE.Color(fogHex);
     scene.fog = new THREE.FogExp2(fogHex, 0.0021);
 
-    // Generate crisp PMREM sky Image-Based Lighting from the upgraded sky dome
-    const envMap = baseSkyDome ? pipeline.generateEnvFromSky(baseSkyDome) : null;
+    // Generate fallback PMREM immediately, then swap to real CC0 Poly Haven morning HDRI when loaded
+    let envMap: THREE.Texture | null = baseSkyDome ? pipeline.generateEnvFromSky(baseSkyDome) : null;
     scene.environment = envMap;
+    let disposed = false;
+    void loadPresetHDRI('chill-morning', pipeline.pmremGenerator).then((hdrEnv) => {
+      if (disposed || !hdrEnv) return;
+      envMap = hdrEnv;
+      scene.environment = hdrEnv;
+    });
 
-    // 3. Synchronize custom world shaders (POM asphalt, triplanar cliffs, wind-swaying foliage)
+    // 3. Synchronize custom world shaders (photo-scanned POM asphalt, triplanar cliffs, pine bough cards)
     const sunHex = '#ffdfb0';
     const hemiSkyHex = '#a8cef0';
     const hemiGroundHex = '#8d8c6a';
@@ -154,19 +161,20 @@ export const chillMorningPreset: VisualPresetModule = {
     world.asphalt.setWetness(0.0);
     world.asphalt.setNightNeon(false);
     world.asphalt.setDapple(0.0);
-    world.asphalt.setMarkings('#d2d6da', '#d99e28', 1.0);
+    world.asphalt.setMarkings('#dce0e4', '#d99e28', 1.0);
+    world.asphalt.setDoubleCenterLine(true);
 
     world.terrain.setSun(sunDir, sunHex, hemiSkyHex, hemiGroundHex);
     world.terrain.setFog(fogHex, fogDensity, fogHeightBase, fogHeightFalloff);
-    world.terrain.setPalette('#53743b', '#988f54', '#7e7161', '#b0916d');
+    world.terrain.setPalette('#9bb87e', '#c9b59e', 0.6);
 
     world.foliage.setSun(sunDir, sunHex, hemiSkyHex);
     world.foliage.setFog(fogHex, fogDensity, fogHeightBase, fogHeightFalloff);
-    world.foliage.setColors('#244729', '#618b46', '#c6df6b');
+    world.foliage.setColors('#44643b', '#87ad5f', '#c6df6b');
 
     world.setFoliageVisible(true);
-    world.setStructureStyle('#c4ccd4', 0.58, '#8f8b83', '#fff4d4', '#ffd285', 1.6);
-    world.setOceanVisible(true, '#2f6a94');
+    world.setStructureStyle('#c4ccd4', 0.58, '#a6a097', '#fff4d4', '#ffd285', 1.6);
+    world.setOceanVisible(true, '#1f5a7e');
 
     // 4. Subtle drifting morning sunlight dust motes (soft depth-faded particles)
     const moteTex = createSoftParticleTexture('rgba(255,244,214,0.85)', 'rgba(255,244,214,0.0)');
@@ -225,6 +233,7 @@ export const chillMorningPreset: VisualPresetModule = {
         );
       },
       dispose(): void {
+        disposed = true;
         scene.remove(motes.points);
         motes.dispose();
         moteTex.dispose();

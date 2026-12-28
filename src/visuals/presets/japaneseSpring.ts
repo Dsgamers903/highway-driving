@@ -1,14 +1,17 @@
-// Preset 3: 'japanese-spring' (Milestone 3)
+// Preset 3: 'japanese-spring' (Upgraded Authentic Touge)
 // Inspiration: Winding Japanese mountain pass (touge) in peak sakura season.
-// Bright airy pastel-vivid daylight IBL, dappled canopy sunlight across asphalt,
-// gentle mountain mist, subtle sun shafts, instanced overhanging cherry-blossom
-// trees with petal translucency & wind sway, stone lanterns, and continuous
-// falling sakura petals swirling with vehicle slipstream.
+// Uses real CC0 Poly Haven HDRI ('horn-koppe_spring'), 'bark_brown_02' bark,
+// 'concrete_moss' retaining walls, realistic alpha-cutout cherry blossom
+// branch cards (NO sphere blobs!), mixed Japanese cedar/pine forest,
+// reflector delineators, stone lanterns, vermilion torii gates, dappled
+// canopy sunlight, and fluttering sakura petals swirling with slipstream.
 
 import * as THREE from 'three';
 import type { RenderPipeline } from '../pipeline';
 import type { GraphicsConfig, Telemetry, TrackChunk } from '../types';
 import type { WorldVisualManager } from '../world';
+import { loadPBRTextureSet, loadPresetHDRI, loadPropModel } from '../world/assetLibrary';
+import { sampleContinuousTerrainY, sampleGlobalHintWeights } from '../world/terrainField';
 import type { ActivePresetRuntime, VisualPresetModule } from './types';
 
 function hash(n: number): number {
@@ -23,13 +26,13 @@ function createSpringSkyTexture(): THREE.CanvasTexture {
   const ctx = canvas.getContext('2d')!;
 
   const grad = ctx.createLinearGradient(0, 0, 0, canvas.height);
-  grad.addColorStop(0.0, '#4d97e0'); // airy cerulean zenith
-  grad.addColorStop(0.28, '#87c2f0'); // pastel-vivid sky blue
-  grad.addColorStop(0.43, '#cfe2f6'); // soft periwinkle mist
-  grad.addColorStop(0.485, '#f2e6ee'); // delicate blush-white spring horizon
-  grad.addColorStop(0.515, '#fbe7e2'); // warm sakura morning glow
-  grad.addColorStop(0.56, '#dce0dc'); // mountain valley haze
-  grad.addColorStop(1.0, '#90a686'); // mossy lower bounce
+  grad.addColorStop(0.0, '#448cd6');
+  grad.addColorStop(0.28, '#81bdf0');
+  grad.addColorStop(0.43, '#cde0f2');
+  grad.addColorStop(0.485, '#eee5ec');
+  grad.addColorStop(0.52, '#f9e6e4');
+  grad.addColorStop(0.58, '#d4ddd7');
+  grad.addColorStop(1.0, '#819779');
 
   ctx.fillStyle = grad;
   ctx.fillRect(0, 0, canvas.width, canvas.height);
@@ -39,14 +42,87 @@ function createSpringSkyTexture(): THREE.CanvasTexture {
   return tex;
 }
 
+/** High-resolution alpha-cutout sakura cherry-blossom branch spray texture (no blob spheres!). */
+function createSakuraBranchCardTexture(size = 512): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d')!;
+  ctx.clearRect(0, 0, size, size);
+
+  let s = 20261;
+  const rand = (): number => {
+    s = (s * 16807) % 2147483647;
+    return (s - 1) / 2147483646;
+  };
+
+  // Delicate dark branching twigs radiating from lower edge
+  const drawTwig = (x: number, y: number, ang: number, len: number, width: number, depth: number): void => {
+    const ex = x + Math.cos(ang) * len;
+    const ey = y + Math.sin(ang) * len;
+    ctx.strokeStyle = '#3b2626';
+    ctx.lineWidth = width;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(x, y);
+    ctx.lineTo(ex, ey);
+    ctx.stroke();
+
+    if (depth > 0) {
+      drawTwig(ex, ey, ang - 0.35 - rand() * 0.25, len * (0.62 + rand() * 0.16), width * 0.68, depth - 1);
+      drawTwig(ex, ey, ang + 0.35 + rand() * 0.25, len * (0.62 + rand() * 0.16), width * 0.68, depth - 1);
+    }
+
+    // Lush clusters of 5-petal cherry blossoms around mid and outer twigs
+    if (depth <= 2) {
+      const clusters = depth === 0 ? 11 : 6;
+      for (let c = 0; c < clusters; c += 1) {
+        const bx = ex + (rand() - 0.5) * (depth === 0 ? 68 : 48);
+        const by = ey + (rand() - 0.5) * (depth === 0 ? 52 : 38);
+        const r = 10 + rand() * 14;
+        const bright = rand();
+        const cr = Math.floor(244 + bright * 11);
+        const cg = Math.floor(178 + bright * 54);
+        const cb = Math.floor(198 + bright * 46);
+        const alpha = 0.85 + rand() * 0.14;
+
+        ctx.save();
+        ctx.translate(bx, by);
+        ctx.rotate(rand() * Math.PI * 2);
+        ctx.fillStyle = `rgba(${cr}, ${cg}, ${cb}, ${alpha})`;
+        for (let p = 0; p < 5; p += 1) {
+          ctx.rotate((Math.PI * 2) / 5);
+          ctx.beginPath();
+          ctx.ellipse(0, -r * 0.55, r * 0.38, r * 0.58, 0, 0, Math.PI * 2);
+          ctx.fill();
+        }
+        // Subtle darker pink stamen center
+        ctx.fillStyle = `rgba(218, 96, 134, ${alpha * 0.8})`;
+        ctx.beginPath();
+        ctx.arc(0, 0, r * 0.18, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+      }
+    }
+  };
+
+  drawTwig(size * 0.25, size * 0.94, -Math.PI * 0.36, 128, 12, 3);
+  drawTwig(size * 0.62, size * 0.95, -Math.PI * 0.58, 135, 11, 3);
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.generateMipmaps = true;
+  return tex;
+}
+
 function createSakuraPetalTexture(): THREE.CanvasTexture {
   const size = 64;
   const canvas = document.createElement('canvas');
   canvas.width = size;
   canvas.height = size;
   const ctx = canvas.getContext('2d')!;
-
   ctx.clearRect(0, 0, size, size);
+
   const grad = ctx.createRadialGradient(size * 0.5, size * 0.48, 2, size * 0.5, size * 0.5, size * 0.46);
   grad.addColorStop(0.0, 'rgba(255, 240, 245, 0.96)');
   grad.addColorStop(0.55, 'rgba(255, 186, 208, 0.85)');
@@ -62,67 +138,113 @@ function createSakuraPetalTexture(): THREE.CanvasTexture {
   return tex;
 }
 
-function createSakuraCanopyGeometry(): THREE.BufferGeometry {
-  // Multi-cluster rounded blossom canopy leaning gracefully inward (+X local)
-  const clusters = [
-    { x: 1.9, y: 5.5, z: 0.0, rx: 3.1, ry: 1.7, rz: 2.8 },
-    { x: 3.6, y: 5.1, z: 0.9, rx: 2.2, ry: 1.35, rz: 2.1 },
-    { x: 3.2, y: 5.2, z: -1.1, rx: 2.1, ry: 1.3, rz: 2.0 },
-    { x: 0.4, y: 4.8, z: 0.6, rx: 2.3, ry: 1.4, rz: 2.2 },
-    { x: 1.2, y: 6.4, z: -0.4, rx: 2.1, ry: 1.2, rz: 1.9 },
+/** Realistic alpha-cutout crossed cherry-blossom branch canopy card geometry. */
+function createSakuraBranchCanopyGeometry(): THREE.BufferGeometry {
+  const cards: Array<{ x: number; y: number; z: number; w: number; h: number; rx: number; ry: number; rz: number }> = [
+    { x: 1.8, y: 5.0, z: 0.0, w: 6.2, h: 4.8, rx: 0.35, ry: 0.0, rz: -0.22 },
+    { x: 2.3, y: 5.4, z: 0.3, w: 6.0, h: 4.5, rx: -0.28, ry: 1.05, rz: -0.15 },
+    { x: 2.0, y: 5.3, z: -0.4, w: 5.8, h: 4.4, rx: 0.22, ry: 2.15, rz: 0.14 },
+    { x: 3.6, y: 4.9, z: 0.8, w: 4.6, h: 3.6, rx: 0.52, ry: 0.6, rz: -0.3 },
+    { x: 3.2, y: 5.0, z: -1.1, w: 4.5, h: 3.5, rx: -0.48, ry: 1.7, rz: 0.25 },
+    { x: 0.4, y: 4.8, z: 0.4, w: 4.2, h: 3.6, rx: 0.2, ry: -0.5, rz: 0.1 },
   ];
 
   const positions: number[] = [];
   const normals: number[] = [];
+  const uvs: number[] = [];
   const heights: number[] = [];
   const indices: number[] = [];
   let offset = 0;
 
-  for (const cl of clusters) {
-    // Smooth indexed sphere geometry merged without flattening normals -> soft fluffy blossom clouds
-    const sphere = new THREE.SphereGeometry(1.0, 14, 10);
-    sphere.scale(cl.rx, cl.ry, cl.rz);
-    sphere.translate(cl.x, cl.y, cl.z);
-    const posAttr = sphere.getAttribute('position');
-    const normAttr = sphere.getAttribute('normal');
-    const idxAttr = sphere.getIndex()!;
+  const mat = new THREE.Matrix4();
+  const q = new THREE.Quaternion();
+  const e = new THREE.Euler();
+  const v = new THREE.Vector3();
 
-    for (let i = 0; i < posAttr.count; i += 1) {
-      const y = posAttr.getY(i);
-      positions.push(posAttr.getX(i), y, posAttr.getZ(i));
-      normals.push(normAttr.getX(i), normAttr.getY(i), normAttr.getZ(i));
-      heights.push(THREE.MathUtils.clamp((y - 3.6) / 4.2, 0, 1));
+  for (const c of cards) {
+    const plane = new THREE.PlaneGeometry(c.w, c.h, 1, 1);
+    e.set(c.rx, c.ry, c.rz, 'YXZ');
+    q.setFromEuler(e);
+    mat.compose(new THREE.Vector3(c.x, c.y, c.z), q, new THREE.Vector3(1, 1, 1));
+
+    const pAttr = plane.getAttribute('position');
+    const uAttr = plane.getAttribute('uv');
+    const idx = plane.getIndex()!;
+
+    for (let i = 0; i < pAttr.count; i += 1) {
+      v.fromBufferAttribute(pAttr, i).applyMatrix4(mat);
+      positions.push(v.x, v.y, v.z);
+      normals.push(0.0, 0.88, 0.2);
+      uvs.push(uAttr.getX(i), uAttr.getY(i));
+      heights.push(THREE.MathUtils.clamp((v.y - 3.0) / 4.8, 0, 1));
     }
-    for (let i = 0; i < idxAttr.count; i += 1) {
-      indices.push(offset + idxAttr.getX(i));
+    for (let i = 0; i < idx.count; i += 1) {
+      indices.push(offset + idx.getX(i));
     }
-    offset += posAttr.count;
-    sphere.dispose();
+    offset += pAttr.count;
+    plane.dispose();
   }
 
   const geo = new THREE.BufferGeometry();
   geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
   geo.setAttribute('normal', new THREE.Float32BufferAttribute(normals, 3));
+  geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
   geo.setAttribute('aHeightNorm', new THREE.Float32BufferAttribute(heights, 1));
   geo.setIndex(indices);
   return geo;
 }
 
 function createOverhangingTrunkGeometry(): THREE.BufferGeometry {
-  // Gnarled curved sakura trunk anchored deep (-1.4m) so roots stay seated on steep embankments
-  const curve = new THREE.CatmullRomCurve3([
-    new THREE.Vector3(0, -1.4, 0),
-    new THREE.Vector3(0.05, 0.0, 0.05),
-    new THREE.Vector3(0.28, 1.8, 0.1),
-    new THREE.Vector3(0.95, 3.4, -0.05),
-    new THREE.Vector3(2.15, 5.0, 0.04),
+  // Multi-branch gnarled trunk rooted deeply (-2.2m) and tucked smoothly inside the blossom canopy
+  const mainCurve = new THREE.CatmullRomCurve3([
+    new THREE.Vector3(0, -2.2, 0),
+    new THREE.Vector3(0.05, 0.0, 0.04),
+    new THREE.Vector3(0.32, 1.8, 0.08),
+    new THREE.Vector3(1.15, 3.6, -0.04),
+    new THREE.Vector3(2.15, 4.75, 0.02),
   ]);
-  const geo = new THREE.TubeGeometry(curve, 12, 0.34, 10, false);
-  geo.computeVertexNormals();
-  return geo;
+  const mainGeo = new THREE.TubeGeometry(mainCurve, 12, 0.28, 9, false);
+
+  const forkCurve = new THREE.CatmullRomCurve3([
+    new THREE.Vector3(0.38, 2.0, 0.04),
+    new THREE.Vector3(0.85, 3.2, 0.62),
+    new THREE.Vector3(1.65, 4.3, 0.95),
+  ]);
+  const forkGeo = new THREE.TubeGeometry(forkCurve, 8, 0.15, 7, false);
+
+  const positions: number[] = [];
+  const normals: number[] = [];
+  const uvs: number[] = [];
+  const indices: number[] = [];
+  let offset = 0;
+
+  for (const g of [mainGeo, forkGeo]) {
+    const p = g.getAttribute('position');
+    const n = g.getAttribute('normal');
+    const u = g.getAttribute('uv');
+    const idx = g.getIndex()!;
+    for (let i = 0; i < p.count; i += 1) {
+      positions.push(p.getX(i), p.getY(i), p.getZ(i));
+      normals.push(n.getX(i), n.getY(i), n.getZ(i));
+      uvs.push(u.getX(i), u.getY(i));
+    }
+    for (let i = 0; i < idx.count; i += 1) {
+      indices.push(offset + idx.getX(i));
+    }
+    offset += p.count;
+    g.dispose();
+  }
+
+  const merged = new THREE.BufferGeometry();
+  merged.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  merged.setAttribute('normal', new THREE.Float32BufferAttribute(normals, 3));
+  merged.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+  merged.setIndex(indices);
+  return merged;
 }
 
 function createSakuraCanopyMaterial(
+  branchTex: THREE.Texture,
   sunDir: THREE.Vector3,
   fogHex: string,
   fogDensity: number,
@@ -131,26 +253,27 @@ function createSakuraCanopyMaterial(
 ): THREE.ShaderMaterial {
   return new THREE.ShaderMaterial({
     uniforms: {
+      uMap: { value: branchTex },
       uTime: { value: 0 },
       uSunDir: { value: sunDir.clone().normalize() },
-      uSunColor: { value: new THREE.Color('#fff0dc') },
-      uHemiSky: { value: new THREE.Color('#b8daf8') },
-      uBaseColor: { value: new THREE.Color('#e38fb0') },
-      uTipColor: { value: new THREE.Color('#ffe8ef') },
-      uSssColor: { value: new THREE.Color('#ffbfd6') },
+      uSunColor: { value: new THREE.Color('#fff1e0') },
+      uHemiSky: { value: new THREE.Color('#c2dcf6') },
       uFogColor: { value: new THREE.Color(fogHex) },
       uFogDensity: { value: fogDensity },
       uFogHeightBase: { value: fogHeightBase },
       uFogHeightFalloff: { value: fogHeightFalloff },
     },
+    side: THREE.DoubleSide,
     vertexShader: /* glsl */ `
       attribute float aHeightNorm;
       uniform float uTime;
+      varying vec2 vUv;
       varying vec3 vWorldPos;
       varying vec3 vWorldNormal;
       varying float vHeightNorm;
 
       void main() {
+        vUv = uv;
         vHeightNorm = aHeightNorm;
         vec4 instOrigin = vec4(0.0, 0.0, 0.0, 1.0);
         #ifdef USE_INSTANCING
@@ -158,11 +281,11 @@ function createSakuraCanopyMaterial(
         #endif
 
         float phase = instOrigin.x * 0.19 + instOrigin.z * 0.14;
-        float sway = (0.25 + 0.75 * aHeightNorm) * 0.28;
+        float sway = (0.2 + 0.8 * aHeightNorm) * 0.24;
         vec3 localPos = position;
         localPos.x += sin(uTime * 1.25 + phase) * sway;
-        localPos.y += cos(uTime * 1.65 + phase * 1.2) * sway * 0.25;
-        localPos.z += cos(uTime * 1.05 + phase) * sway * 0.55;
+        localPos.y += cos(uTime * 1.65 + phase * 1.2) * sway * 0.22;
+        localPos.z += cos(uTime * 1.05 + phase) * sway * 0.45;
 
         vec4 mvPos = vec4(localPos, 1.0);
         #ifdef USE_INSTANCING
@@ -182,37 +305,34 @@ function createSakuraCanopyMaterial(
       }
     `,
     fragmentShader: /* glsl */ `
+      uniform sampler2D uMap;
       uniform vec3 uSunDir;
       uniform vec3 uSunColor;
       uniform vec3 uHemiSky;
-      uniform vec3 uBaseColor;
-      uniform vec3 uTipColor;
-      uniform vec3 uSssColor;
       uniform vec3 uFogColor;
       uniform float uFogDensity;
       uniform float uFogHeightBase;
       uniform float uFogHeightFalloff;
 
+      varying vec2 vUv;
       varying vec3 vWorldPos;
       varying vec3 vWorldNormal;
       varying float vHeightNorm;
 
       void main() {
+        vec4 tex = texture2D(uMap, vUv);
+        if (tex.a < 0.36) discard;
+
         vec3 N = normalize(vWorldNormal);
         vec3 L = normalize(uSunDir);
         vec3 V = normalize(cameraPosition - vWorldPos);
 
-        // Rich pastel-pink shaded base rising into sunlit blush-white blossom tips
-        vec3 albedo = mix(uBaseColor, uTipColor, smoothstep(0.08, 0.88, vHeightNorm));
+        float wrap = clamp((dot(N, L) + 0.55) / 1.55, 0.0, 1.0);
+        vec3 hemi = mix(vec3(0.45, 0.36, 0.4), uHemiSky * 0.65, N.y * 0.5 + 0.5);
+        float backLight = pow(clamp(dot(V, -L), 0.0, 1.0), 2.3);
+        vec3 sss = vec3(1.0, 0.78, 0.86) * uSunColor * (backLight * 0.68 + wrap * 0.12) * (0.4 + 0.6 * vHeightNorm);
 
-        float wrap = clamp((dot(N, L) + 0.48) / 1.48, 0.0, 1.0);
-        vec3 hemi = mix(vec3(0.45, 0.34, 0.38), uHemiSky * 0.65, N.y * 0.5 + 0.5);
-
-        // Warm backlit cherry-blossom petal translucency (subsurface glow)
-        float backLight = pow(clamp(dot(V, -L), 0.0, 1.0), 2.4);
-        vec3 sss = uSssColor * uSunColor * (backLight * 0.72 + wrap * 0.16) * (0.45 + 0.55 * vHeightNorm);
-
-        vec3 lit = albedo * (hemi + uSunColor * wrap * 0.92) + sss;
+        vec3 lit = tex.rgb * (hemi + uSunColor * wrap * 0.92) + sss * 0.42;
 
         float dist = length(cameraPosition - vWorldPos);
         float heightFactor = exp(-max(0.0, vWorldPos.y - uFogHeightBase) * uFogHeightFalloff);
@@ -253,7 +373,7 @@ function createFallingPetalsSystem(
   const mat = new THREE.PointsMaterial({
     map: texture,
     color: '#ffdce8',
-    size: 0.48,
+    size: 0.46,
     transparent: true,
     opacity: 0.92,
     depthWrite: false,
@@ -287,13 +407,12 @@ export const japaneseSpringPreset: VisualPresetModule = {
     config: GraphicsConfig,
   ): ActivePresetRuntime {
     pipeline.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    pipeline.renderer.toneMappingExposure = 1.06;
+    pipeline.renderer.toneMappingExposure = 1.04;
 
-    const fogHex = '#ece8ef';
+    const fogHex = '#e8e5ec';
     scene.background = new THREE.Color(fogHex);
     scene.fog = new THREE.FogExp2(fogHex, 0.0024);
 
-    // 1. Bright airy pastel-vivid Japanese spring sky dome
     const skyTex = createSpringSkyTexture();
     const skyGeo = new THREE.SphereGeometry(760, 24, 16);
     const skyMat = new THREE.MeshBasicMaterial({
@@ -317,11 +436,16 @@ export const japaneseSpringPreset: VisualPresetModule = {
     sunDisc.lookAt(0, 0, 0);
     skyDome.add(sunDisc);
 
-    const envMap = pipeline.generateEnvFromSky(skyDome);
+    let envMap: THREE.Texture | null = pipeline.generateEnvFromSky(skyDome);
     scene.environment = envMap;
+    let disposed = false;
+    void loadPresetHDRI('japanese-spring', pipeline.pmremGenerator).then((hdrEnv) => {
+      if (disposed || !hdrEnv) return;
+      envMap = hdrEnv;
+      scene.environment = hdrEnv;
+    });
 
-    // 2. Soft spring daylight rig
-    const hemiLight = new THREE.HemisphereLight('#c4e0fc', '#a89fa0', 1.15);
+    const hemiLight = new THREE.HemisphereLight('#c4e0fc', '#9c9794', 1.15);
     scene.add(hemiLight);
 
     const sunLight = new THREE.DirectionalLight('#fff1de', 2.25);
@@ -340,10 +464,14 @@ export const japaneseSpringPreset: VisualPresetModule = {
     sunLight.target = sunTarget;
     scene.add(sunLight, sunTarget);
 
-    // 3. Configure touge road shaders (dappled canopy sunlight, lush cedar/moss hills, no ocean)
-    world.setFoliageVisible(false); // replaced by instanced overhanging sakura trees below
-    world.setOceanVisible(false);
-    world.setStructureStyle('#d8d4cf', 0.25, '#928c88', '#fff0e6', '#ffcfb0', 1.4);
+    // Keep pine/cedar forest mixed WITH sakura trees on touge slopes for authentic Japanese mountains!
+    world.setFoliageVisible(true);
+    world.foliage.setSun(sunDir, '#fff0dc', '#b8daf8');
+    world.foliage.setFog(fogHex, 0.0024, 12.0, 0.04);
+    world.foliage.setColors('#355a3e', '#5e8853', '#b8d67a');
+
+    world.setOceanVisible(false); // High mountain pass — no ocean!
+    world.setStructureStyle('#dcdad6', 0.28, '#95918a', '#fff0e6', '#ffcfb0', 1.45);
 
     const fogDensity = 0.0024;
     const fogHeightBase = 12.0;
@@ -353,53 +481,69 @@ export const japaneseSpringPreset: VisualPresetModule = {
     world.asphalt.setFog(fogHex, fogDensity, fogHeightBase, fogHeightFalloff);
     world.asphalt.setWetness(0.0);
     world.asphalt.setNightNeon(false);
-    world.asphalt.setDapple(0.88, 0);
-    world.asphalt.setMarkings('#eef0f2', '#e0a938', 0.94);
+    world.asphalt.setDapple(0.92, 0);
+    world.asphalt.setMarkings('#f0f2f4', '#e3aa36', 0.96);
+    world.asphalt.setDoubleCenterLine(false); // Authentic single dashed Japanese mountain-pass line
 
     world.terrain.setSun(sunDir, '#ffeed9', '#bdd8f5', '#87947a');
     world.terrain.setFog(fogHex, fogDensity, fogHeightBase, fogHeightFalloff);
-    world.terrain.setPalette('#4b7a48', '#839162', '#7e7975', '#a9a098');
+    world.terrain.setPalette('#88a878', '#b8afa4', 0.62);
 
-    // 4. Instanced overhanging cherry-blossom trees, fallen petal banks, stone lanterns & vermilion markers
     const decorRoot = new THREE.Group();
     decorRoot.name = 'preset-japanese-spring-decor';
     scene.add(decorRoot);
 
-    const sakuraCanopyGeo = createSakuraCanopyGeometry();
+    const branchTex = createSakuraBranchCardTexture(512);
+    const sakuraCanopyGeo = createSakuraBranchCanopyGeometry();
     const sakuraTrunkGeo = createOverhangingTrunkGeometry();
-    const petalBankGeo = new THREE.CircleGeometry(1.0, 12);
-    petalBankGeo.rotateX(-Math.PI / 2);
-    const lanternBaseGeo = new THREE.BoxGeometry(0.55, 1.3, 0.55);
-    const lanternCapGeo = new THREE.ConeGeometry(0.52, 0.42, 4);
-    const lanternGlowGeo = new THREE.BoxGeometry(0.32, 0.34, 0.32);
-    const toriiPostGeo = new THREE.CylinderGeometry(0.24, 0.28, 7.6, 10);
-    const toriiBeamGeo = new THREE.BoxGeometry(18.8, 0.48, 0.44);
-
     const sakuraCanopyMat = createSakuraCanopyMaterial(
+      branchTex,
       sunDir,
       fogHex,
       fogDensity,
       fogHeightBase,
       fogHeightFalloff,
     );
+
     const barkMat = new THREE.MeshStandardMaterial({
-      color: '#3f2e2b',
+      color: '#6e584e',
+      roughness: 0.94,
+      metalness: 0.02,
+    });
+    void loadPBRTextureSet('bark_brown_02').then((set) => {
+      if (disposed || !set) return;
+      barkMat.map = set.albedo;
+      barkMat.normalMap = set.normal;
+      barkMat.roughnessMap = set.roughness;
+      barkMat.color.set('#b8a399');
+      barkMat.needsUpdate = true;
+    });
+
+    const mossyWallMat = new THREE.MeshStandardMaterial({
+      color: '#9b9c8e',
       roughness: 0.92,
       metalness: 0.02,
     });
-    const petalBankMat = new THREE.MeshStandardMaterial({
-      color: '#f7c5d7',
-      roughness: 0.88,
-      metalness: 0.0,
-      transparent: true,
-      opacity: 0.55,
-      depthWrite: false,
+    void loadPBRTextureSet('concrete_moss').then((set) => {
+      if (disposed || !set) return;
+      mossyWallMat.map = set.albedo;
+      mossyWallMat.normalMap = set.normal;
+      mossyWallMat.roughnessMap = set.roughness;
+      mossyWallMat.needsUpdate = true;
     });
-    const stoneMat = new THREE.MeshStandardMaterial({
-      color: '#9b968e',
-      roughness: 0.92,
-      metalness: 0.02,
-    });
+    void loadPropModel('wooden_lantern_01');
+
+    const lanternBaseGeo = new THREE.BoxGeometry(0.5, 1.35, 0.5);
+    const lanternCapGeo = new THREE.ConeGeometry(0.48, 0.36, 4);
+    const lanternGlowGeo = new THREE.BoxGeometry(0.28, 0.32, 0.28);
+    const delineatorPostGeo = new THREE.CylinderGeometry(0.05, 0.05, 0.95, 8);
+    const delineatorReflGeo = new THREE.BoxGeometry(0.11, 0.14, 0.04);
+    const retainingWallGeo = new THREE.BoxGeometry(0.65, 2.6, 10.5);
+    const toriiPostGeo = new THREE.CylinderGeometry(0.22, 0.26, 7.6, 10);
+    const toriiBeamGeo = new THREE.BoxGeometry(19.2, 0.44, 0.42);
+    const petalDriftGeo = new THREE.CircleGeometry(0.95, 10);
+    petalDriftGeo.rotateX(-Math.PI / 2);
+
     const lanternGlowMat = new THREE.MeshStandardMaterial({
       color: '#fff6e0',
       emissive: '#ffcf86',
@@ -407,9 +551,26 @@ export const japaneseSpringPreset: VisualPresetModule = {
       roughness: 0.4,
     });
     const vermilionMat = new THREE.MeshStandardMaterial({
-      color: '#c93a2b',
-      roughness: 0.46,
+      color: '#bd3828',
+      roughness: 0.48,
       metalness: 0.08,
+    });
+    const delineatorMat = new THREE.MeshStandardMaterial({
+      color: '#ececec',
+      roughness: 0.45,
+    });
+    const reflectorOrangeMat = new THREE.MeshStandardMaterial({
+      color: '#ff9624',
+      emissive: '#ff7a00',
+      emissiveIntensity: 0.65,
+      roughness: 0.25,
+    });
+    const petalDriftMat = new THREE.MeshStandardMaterial({
+      color: '#f8ccdc',
+      roughness: 0.9,
+      transparent: true,
+      opacity: 0.28,
+      depthWrite: false,
     });
 
     const chunkDecorGroups = new Map<number, THREE.Group>();
@@ -423,14 +584,18 @@ export const japaneseSpringPreset: VisualPresetModule = {
       const bankQuat = new THREE.Quaternion();
       const dummy = new THREE.Object3D();
       const treeMatrices: THREE.Matrix4[] = [];
-      const petalBankMatrices: THREE.Matrix4[] = [];
-      const density = Math.max(0.35, curConfig.foliageDensity);
+      const petalMatrices: THREE.Matrix4[] = [];
+      const density = Math.max(0.4, curConfig.foliageDensity);
 
       for (let i = 0; i < pts.length; i += 1) {
         const pt = pts[i];
+        const weights = sampleGlobalHintWeights(pt.pos.z, pt.landmarkHint);
+        if (weights.tunnel > 0.35 || weights.overpass > 0.45) continue;
+
         const pos = new THREE.Vector3(pt.pos.x, pt.pos.y, pt.pos.z);
         const tangent = new THREE.Vector3(pt.tangent.x, pt.tangent.y, pt.tangent.z).normalize();
-        const right = new THREE.Vector3().crossVectors(tangent, upWorld).normalize();
+        const flatRight = new THREE.Vector3().crossVectors(tangent, upWorld).normalize();
+        const right = flatRight.clone();
         const up = new THREE.Vector3().crossVectors(right, tangent).normalize();
         bankQuat.setFromAxisAngle(tangent, pt.bankAngle);
         right.applyQuaternion(bankQuat);
@@ -440,98 +605,120 @@ export const japaneseSpringPreset: VisualPresetModule = {
         const basisQuat = new THREE.Quaternion().setFromRotationMatrix(basisMat);
         const halfTotal = pt.roadWidth * 0.5 + pt.shoulderWidth;
 
-        // Instanced overhanging cherry-blossom trees framing both edges of the touge
-        if (pt.landmarkHint !== 'tunnel' && pt.landmarkHint !== 'overpass') {
+        // Concrete mossy retaining walls hugging left mountain cut-slope
+        if (weights.coastal_cliff > 0.35 && i % 1 === 0) {
+          const wall = new THREE.Mesh(retainingWallGeo, mossyWallMat);
+          const wx = pos.x - flatRight.x * (halfTotal + 0.6);
+          const wz = pos.z - flatRight.z * (halfTotal + 0.6);
+          wall.position.set(wx, pos.y + 1.0, wz);
+          wall.quaternion.copy(basisQuat);
+          wall.receiveShadow = true;
+          grp.add(wall);
+        }
+
+        // Authentic Japanese roadside reflector delineator posts
+        if (i % 2 === 0) {
           for (const side of [-1, 1] as const) {
-            const seed = chunk.id * 89 + i * 29 + (side === 1 ? 11 : 5);
-            const r1 = hash(seed);
-            const r2 = hash(seed + 1);
-            const r3 = hash(seed + 2);
+            const dx = pos.x + right.x * side * (halfTotal + 0.25);
+            const dz = pos.z + right.z * side * (halfTotal + 0.25);
+            const post = new THREE.Mesh(delineatorPostGeo, delineatorMat);
+            post.position.set(dx, pos.y + 0.48, dz);
+            grp.add(post);
 
-            if (r1 < 0.42 * density) {
-              // Keep trunks seated closely behind the guardrail on the embankment edge
-              const distOut = halfTotal + 0.95 + r2 * 0.85;
-              const tPos = pos.clone().addScaledVector(right, side * distOut);
-              tPos.y -= 0.05;
-
-              const scale = 0.88 + r3 * 0.46;
-              // Orient +X of tree geometry inward toward road center so canopies arch over asphalt
-              const inwardYaw = side === -1 ? 0 : Math.PI;
-              dummy.position.copy(tPos);
-              dummy.quaternion.copy(basisQuat);
-              dummy.rotateY(inwardYaw + (r2 - 0.5) * 0.35);
-              dummy.scale.set(scale, scale * (0.92 + r1 * 0.25), scale);
-              dummy.updateMatrix();
-              treeMatrices.push(dummy.matrix.clone());
-            }
-
-            // Soft organic windblown pink petal drifts hugging the outer shoulder gutter
-            if (i % 2 === 0 && r2 > 0.28) {
-              const pPos = pos
-                .clone()
-                .addScaledVector(right, side * (halfTotal - 0.7))
-                .addScaledVector(up, 0.025);
-              dummy.position.copy(pPos);
-              dummy.quaternion.copy(basisQuat);
-              dummy.scale.set(0.65 + r3 * 0.45, 1, 2.2 + r1 * 1.4);
-              dummy.updateMatrix();
-              petalBankMatrices.push(dummy.matrix.clone());
-            }
-          }
-
-          // Stone Japanese pass lanterns (tōrō) seated directly on flat outer shoulder
-          if (i % 8 === 0) {
-            for (const side of [-1, 1] as const) {
-              const lPos = pos.clone().addScaledVector(right, side * (halfTotal + 0.52));
-              const lantern = new THREE.Group();
-              lantern.position.copy(lPos);
-              lantern.quaternion.copy(basisQuat);
-
-              const base = new THREE.Mesh(lanternBaseGeo, stoneMat);
-              base.position.y = 0.65;
-              base.castShadow = true;
-              lantern.add(base);
-
-              const glow = new THREE.Mesh(lanternGlowGeo, lanternGlowMat);
-              glow.position.y = 1.44;
-              lantern.add(glow);
-
-              const cap = new THREE.Mesh(lanternCapGeo, stoneMat);
-              cap.position.y = 1.82;
-              cap.rotation.y = Math.PI * 0.25;
-              cap.castShadow = true;
-              lantern.add(cap);
-
-              grp.add(lantern);
-            }
+            const ref = new THREE.Mesh(delineatorReflGeo, reflectorOrangeMat);
+            ref.position.set(dx, pos.y + 0.85, dz + 0.05);
+            ref.quaternion.copy(basisQuat);
+            grp.add(ref);
           }
         }
 
-        // Occasional vermilion torii-style mountain pass portal at chunk midpoint
-        if (
-          Math.abs(chunk.id) % 3 === 1 &&
-          i === Math.floor(pts.length * 0.5) &&
-          pt.landmarkHint !== 'tunnel'
-        ) {
+        for (const side of [-1, 1] as const) {
+          const seed = Math.round(-pt.pos.z) * 23 + (side === 1 ? 11 : 5);
+          const r1 = hash(seed);
+          const r2 = hash(seed + 1);
+          const r3 = hash(seed + 2);
+
+          // Overhanging multi-branch sakura trees seated via continuous world terrain height
+          if (r1 < 0.58 * density) {
+            const dFromEdge = 1.6 + r2 * 2.2;
+            const distOut = halfTotal + 0.04 + dFromEdge;
+            const tx = pos.x + flatRight.x * side * distOut;
+            const tz = pos.z + flatRight.z * side * distOut;
+            const ty = sampleContinuousTerrainY(tx, tz, pos.y, dFromEdge, side, pt.landmarkHint) - 0.12;
+
+            const scale = 0.92 + r3 * 0.42;
+            const inwardYaw = side === -1 ? 0 : Math.PI;
+            dummy.position.set(tx, ty, tz);
+            dummy.quaternion.copy(basisQuat);
+            dummy.rotateY(inwardYaw + (r2 - 0.5) * 0.35);
+            dummy.scale.set(scale, scale * (0.95 + r1 * 0.2), scale);
+            dummy.updateMatrix();
+            treeMatrices.push(dummy.matrix.clone());
+          }
+
+          // Subtle soft scattered pink petal drifts hugging shoulder edge
+          if (i % 2 === 0 && r2 > 0.32) {
+            const pPos = pos
+              .clone()
+              .addScaledVector(right, side * (halfTotal - 0.72))
+              .addScaledVector(up, 0.025);
+            dummy.position.copy(pPos);
+            dummy.quaternion.copy(basisQuat);
+            dummy.scale.set(0.55 + r3 * 0.4, 1, 1.8 + r1 * 1.4);
+            dummy.updateMatrix();
+            petalMatrices.push(dummy.matrix.clone());
+          }
+        }
+
+        // Stone pass lanterns (tōrō) seated directly onto outer shoulder berm
+        if (i === 4 || i === 8) {
+          for (const side of [-1, 1] as const) {
+            const lx = pos.x + flatRight.x * side * (halfTotal + 0.55);
+            const lz = pos.z + flatRight.z * side * (halfTotal + 0.55);
+            const lantern = new THREE.Group();
+            lantern.position.set(lx, pos.y - 0.05, lz);
+            lantern.quaternion.copy(basisQuat);
+
+            const base = new THREE.Mesh(lanternBaseGeo, mossyWallMat);
+            base.position.y = 0.65;
+            base.castShadow = true;
+            lantern.add(base);
+
+            const glow = new THREE.Mesh(lanternGlowGeo, lanternGlowMat);
+            glow.position.y = 1.48;
+            lantern.add(glow);
+
+            const cap = new THREE.Mesh(lanternCapGeo, mossyWallMat);
+            cap.position.y = 1.84;
+            cap.rotation.y = Math.PI * 0.25;
+            cap.castShadow = true;
+            lantern.add(cap);
+
+            grp.add(lantern);
+          }
+        }
+
+        // Tasteful vermilion torii portal spanning scenic mountain bend
+        if (Math.abs(chunk.id) % 3 === 1 && i === Math.floor(pts.length * 0.5)) {
           const gate = new THREE.Group();
           gate.position.copy(pos);
           gate.quaternion.copy(basisQuat);
 
           for (const side of [-1, 1] as const) {
             const p = new THREE.Mesh(toriiPostGeo, vermilionMat);
-            p.position.set(side * (halfTotal + 0.7), 3.6, 0);
+            p.position.set(side * (halfTotal + 0.65), 3.6, 0);
             p.castShadow = true;
             gate.add(p);
           }
 
           const lowerBeam = new THREE.Mesh(toriiBeamGeo, vermilionMat);
           lowerBeam.position.set(0, 6.2, 0);
-          lowerBeam.scale.set(0.95, 0.75, 0.85);
+          lowerBeam.scale.set(0.95, 0.72, 0.85);
           gate.add(lowerBeam);
 
           const upperBeam = new THREE.Mesh(toriiBeamGeo, vermilionMat);
           upperBeam.position.set(0, 7.3, 0);
-          upperBeam.scale.set(1.06, 1.1, 1.1);
+          upperBeam.scale.set(1.06, 1.08, 1.1);
           upperBeam.castShadow = true;
           gate.add(upperBeam);
 
@@ -552,22 +739,17 @@ export const japaneseSpringPreset: VisualPresetModule = {
         }
         canopyInst.instanceMatrix.needsUpdate = true;
         trunkInst.instanceMatrix.needsUpdate = true;
-        canopyInst.castShadow = false;
         trunkInst.castShadow = true;
         grp.add(canopyInst, trunkInst);
       }
 
-      if (petalBankMatrices.length > 0) {
-        const bankInst = new THREE.InstancedMesh(
-          petalBankGeo,
-          petalBankMat,
-          petalBankMatrices.length,
-        );
-        for (let i = 0; i < petalBankMatrices.length; i += 1) {
-          bankInst.setMatrixAt(i, petalBankMatrices[i]);
+      if (petalMatrices.length > 0) {
+        const driftInst = new THREE.InstancedMesh(petalDriftGeo, petalDriftMat, petalMatrices.length);
+        for (let i = 0; i < petalMatrices.length; i += 1) {
+          driftInst.setMatrixAt(i, petalMatrices[i]);
         }
-        bankInst.instanceMatrix.needsUpdate = true;
-        grp.add(bankInst);
+        driftInst.instanceMatrix.needsUpdate = true;
+        grp.add(driftInst);
       }
 
       return grp;
@@ -592,7 +774,6 @@ export const japaneseSpringPreset: VisualPresetModule = {
 
     syncDecorChunks(world.getChunks(), config);
 
-    // 5. Continuous falling sakura petals swirling with vehicle slipstream
     const petalTex = createSakuraPetalTexture();
     const petals = createFallingPetalsSystem(320, petalTex);
     petals.points.visible = config.enableSoftParticles;
@@ -626,10 +807,9 @@ export const japaneseSpringPreset: VisualPresetModule = {
         );
 
         sakuraCanopyMat.uniforms.uTime.value = elapsedTime;
-        world.asphalt.setDapple(0.88, elapsedTime);
+        world.asphalt.setDapple(0.92, elapsedTime);
         world.setTime(elapsedTime);
 
-        // Animate continuous falling sakura petals swirling outward/backward with vehicle slipstream
         petals.points.visible = curConfig.enableSoftParticles;
         if (curConfig.enableSoftParticles) {
           const speedNorm = telemetry ? telemetry.normalizedSpeed : 0.4;
@@ -645,7 +825,6 @@ export const japaneseSpringPreset: VisualPresetModule = {
             const px = arr[idx];
             const py = arr[idx + 1];
 
-            // Slipstream vortex push outward from centerline when close to the vehicle
             const distFromLane = Math.abs(px);
             const slipFactor = distFromLane < 4.5 && py < 3.5 ? speedNorm * 6.5 : 0.0;
             const pushSign = px >= 0 ? 1 : -1;
@@ -677,6 +856,7 @@ export const japaneseSpringPreset: VisualPresetModule = {
         );
       },
       dispose(): void {
+        disposed = true;
         scene.remove(skyDome, hemiLight, sunLight, sunTarget, decorRoot, petals.points);
 
         skyGeo.dispose();
@@ -687,22 +867,28 @@ export const japaneseSpringPreset: VisualPresetModule = {
 
         petals.dispose();
         petalTex.dispose();
+        branchTex.dispose();
 
         sakuraCanopyGeo.dispose();
         sakuraTrunkGeo.dispose();
-        petalBankGeo.dispose();
         lanternBaseGeo.dispose();
         lanternCapGeo.dispose();
         lanternGlowGeo.dispose();
+        delineatorPostGeo.dispose();
+        delineatorReflGeo.dispose();
+        retainingWallGeo.dispose();
         toriiPostGeo.dispose();
         toriiBeamGeo.dispose();
+        petalDriftGeo.dispose();
 
         sakuraCanopyMat.dispose();
         barkMat.dispose();
-        petalBankMat.dispose();
-        stoneMat.dispose();
+        mossyWallMat.dispose();
         lanternGlowMat.dispose();
         vermilionMat.dispose();
+        delineatorMat.dispose();
+        reflectorOrangeMat.dispose();
+        petalDriftMat.dispose();
 
         chunkDecorGroups.clear();
 

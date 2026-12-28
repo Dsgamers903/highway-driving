@@ -8,6 +8,7 @@ import * as THREE from 'three';
 import { createSoftParticleTexture, type RenderPipeline } from '../pipeline';
 import type { GraphicsConfig, Telemetry, TrackChunk } from '../types';
 import type { WorldVisualManager } from '../world';
+import { loadPBRTextureSet, loadPresetHDRI, loadPropModel } from '../world/assetLibrary';
 import type { ActivePresetRuntime, VisualPresetModule } from './types';
 
 function hash(n: number): number {
@@ -257,8 +258,14 @@ export const nightDystopianPreset: VisualPresetModule = {
     const skyDome = new THREE.Mesh(skyGeo, skyMat);
     scene.add(skyDome);
 
-    const envMap = pipeline.generateEnvFromSky(skyDome);
+    let envMap: THREE.Texture | null = pipeline.generateEnvFromSky(skyDome);
     scene.environment = envMap;
+    let disposed = false;
+    void loadPresetHDRI('night-dystopian', pipeline.pmremGenerator).then((hdrEnv) => {
+      if (disposed || !hdrEnv) return;
+      envMap = hdrEnv;
+      scene.environment = hdrEnv;
+    });
 
     // Cool night hemisphere + subtle directional cyan rim light
     const hemiLight = new THREE.HemisphereLight('#4e7aa8', '#2a1628', 0.78);
@@ -300,11 +307,12 @@ export const nightDystopianPreset: VisualPresetModule = {
     world.asphalt.setWetness(0.95);
     world.asphalt.setNightNeon(true, '#2de2ff', '#ff2e97', '#ff9a2e');
     world.asphalt.setDapple(0.0);
-    world.asphalt.setMarkings('#dce8f5', '#ffae33', 0.38);
+    world.asphalt.setMarkings('#dce8f5', '#ffae33', 0.42);
+    world.asphalt.setDoubleCenterLine(true);
 
-    world.terrain.setSun(moonDir, '#547aa6', '#283d5e', '#1c1828');
+    world.terrain.setSun(moonDir, '#5a82b0', '#2b4266', '#211c30');
     world.terrain.setFog(fogHex, fogDensity, fogHeightBase, fogHeightFalloff);
-    world.terrain.setPalette('#1c2633', '#252c3b', '#262d3c', '#384358');
+    world.terrain.setPalette('#3d4c63', '#49546b', 0.85);
 
     const decorRoot = new THREE.Group();
     decorRoot.name = 'preset-night-dystopian-decor';
@@ -316,10 +324,20 @@ export const nightDystopianPreset: VisualPresetModule = {
       metalness: 0.78,
     });
     const brutalistConcreteMat = new THREE.MeshStandardMaterial({
-      color: '#2a2f38',
-      roughness: 0.88,
-      metalness: 0.08,
+      color: '#4e5460',
+      roughness: 0.86,
+      metalness: 0.1,
     });
+    void loadPBRTextureSet('brushed_concrete').then((set) => {
+      if (disposed || !set) return;
+      brutalistConcreteMat.map = set.albedo;
+      brutalistConcreteMat.normalMap = set.normal;
+      brutalistConcreteMat.roughnessMap = set.roughness;
+      brutalistConcreteMat.needsUpdate = true;
+    });
+    // Pre-warm real CC0 street lamp / concrete barrier models
+    void loadPropModel('concrete_road_barrier_02');
+    void loadPropModel('street_lamp_01');
 
     const lampCyanMat = new THREE.MeshStandardMaterial({
       color: '#c8f8ff',
@@ -369,12 +387,13 @@ export const nightDystopianPreset: VisualPresetModule = {
     const towerMats = [winTexCyan, winTexMagenta, winTexSodium].map(
       (tex) =>
         new THREE.MeshStandardMaterial({
+          color: '#1b202b',
           map: tex,
           emissiveMap: tex,
           emissive: '#ffffff',
-          emissiveIntensity: 0.78,
-          roughness: 0.55,
-          metalness: 0.35,
+          emissiveIntensity: 0.92,
+          roughness: 0.82,
+          metalness: 0.15,
         }),
     );
 
@@ -654,6 +673,7 @@ export const nightDystopianPreset: VisualPresetModule = {
         pipeline.setSunAtmosphere(moonDir, camera, 0.0, 0.0, '#2de2ff', elapsedTime);
       },
       dispose(): void {
+        disposed = true;
         scene.remove(skyDome, hemiLight, rimLight, rimTarget, cyanPool, sodiumPool, magentaPool);
         scene.remove(decorRoot, rain.lines, ash.points);
 

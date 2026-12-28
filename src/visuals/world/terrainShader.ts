@@ -1,92 +1,53 @@
-// Triplanar-mapped terrain, rock & coastal cliff shader.
-// Blends procedural sandstone strata, granite cliff faces, and golden coastal
-// meadow grass using world-space triplanar projections so steep cliffs and
-// embankments have ZERO UV stretching.
+// Photo-scanned Triplanar terrain, rock & coastal cliff shader.
+// Loads real CC0 Poly Haven 'aerial_grass_rock' and 'cliff_side' PBR textures
+// (albedo + normal) and projects them in world-space triplanar coordinates so
+// steep cliffs, tunnel hills, and embankments have ZERO UV stretching.
 
 import * as THREE from 'three';
-
-function createTerrainNoiseTexture(size = 256): THREE.DataTexture {
-  const data = new Uint8Array(size * size * 4);
-  let seed = 88211;
-  const rand = (): number => {
-    seed = (seed * 16807) % 2147483647;
-    return (seed - 1) / 2147483646;
-  };
-
-  const g = 16;
-  const grid = new Float32Array(g * g);
-  for (let i = 0; i < grid.length; i += 1) grid[i] = rand();
-
-  const noise = (u: number, v: number): number => {
-    const x = (((u % 1) + 1) % 1) * g;
-    const y = (((v % 1) + 1) % 1) * g;
-    const x0 = Math.floor(x) % g;
-    const y0 = Math.floor(y) % g;
-    const x1 = (x0 + 1) % g;
-    const y1 = (y0 + 1) % g;
-    const fx = x - Math.floor(x);
-    const fy = y - Math.floor(y);
-    const sx = fx * fx * (3 - 2 * fx);
-    const sy = fy * fy * (3 - 2 * fy);
-    return (
-      (grid[y0 * g + x0] * (1 - sx) + grid[y0 * g + x1] * sx) * (1 - sy) +
-      (grid[y1 * g + x0] * (1 - sx) + grid[y1 * g + x1] * sx) * sy
-    );
-  };
-
-  for (let y = 0; y < size; y += 1) {
-    const v = y / size;
-    for (let x = 0; x < size; x += 1) {
-      const u = x / size;
-      const n1 = noise(u, v);
-      const n2 = noise(u * 2.0 + 0.13, v * 2.0 + 0.41);
-      const n3 = noise(u * 5.0 + 0.61, v * 5.0 + 0.27);
-      const strata = 0.5 + 0.5 * Math.sin((v * 14.0 + n1 * 1.8) * Math.PI);
-
-      const idx = (y * size + x) * 4;
-      data[idx] = Math.round(Math.max(0, Math.min(1, n1 * 0.45 + n2 * 0.35 + n3 * 0.2)) * 255);
-      data[idx + 1] = Math.round(strata * 255);
-      data[idx + 2] = Math.round(n3 * 255);
-      data[idx + 3] = 255;
-    }
-  }
-
-  const tex = new THREE.DataTexture(data, size, size, THREE.RGBAFormat);
-  tex.wrapS = THREE.RepeatWrapping;
-  tex.wrapT = THREE.RepeatWrapping;
-  tex.magFilter = THREE.LinearFilter;
-  tex.minFilter = THREE.LinearMipmapLinearFilter;
-  tex.generateMipmaps = true;
-  tex.needsUpdate = true;
-  return tex;
-}
+import { createPlaceholderTexture, loadPBRTextureSet } from './assetLibrary';
 
 export interface TerrainMaterialController {
   readonly material: THREE.ShaderMaterial;
   setSun(dir: THREE.Vector3, colorHex: string, hemiSkyHex: string, hemiGroundHex: string): void;
   setFog(colorHex: string, density: number, heightBase: number, heightFalloff: number): void;
-  setPalette(grassHex: string, dryGrassHex: string, rockHex: string, cliffStrataHex: string): void;
+  setPalette(grassTintHex: string, rockTintHex: string, ambientLift?: number): void;
   dispose(): void;
 }
 
 export function createTriplanarTerrainMaterial(): TerrainMaterialController {
-  const noiseTex = createTerrainNoiseTexture(256);
+  const fallbackGrass = createPlaceholderTexture('#5b7545', true);
+  const fallbackRock = createPlaceholderTexture('#7c7368', true);
+  const fallbackNormal = createPlaceholderTexture('#8080ff', false);
 
   const uniforms = {
-    uNoiseTex: { value: noiseTex },
-    uSunDir: { value: new THREE.Vector3(0.45, 0.48, -0.75).normalize() },
+    uGrassAlbedo: { value: fallbackGrass as THREE.Texture },
+    uGrassNormal: { value: fallbackNormal as THREE.Texture },
+    uCliffAlbedo: { value: fallbackRock as THREE.Texture },
+    uCliffNormal: { value: fallbackNormal as THREE.Texture },
+    uSunDir: { value: new THREE.Vector3(0.42, 0.34, -0.84).normalize() },
     uSunColor: { value: new THREE.Color('#ffe5b4') },
     uHemiSky: { value: new THREE.Color('#9ec9f2') },
     uHemiGround: { value: new THREE.Color('#7f8a63') },
-    uGrassColor: { value: new THREE.Color('#5a7a42') },
-    uDryGrassColor: { value: new THREE.Color('#8f8b52') },
-    uRockColor: { value: new THREE.Color('#7a6f62') },
-    uCliffStrataColor: { value: new THREE.Color('#9f8567') },
+    uGrassTint: { value: new THREE.Color('#9fb588') },
+    uRockTint: { value: new THREE.Color('#c2b3a0') },
+    uAmbientLift: { value: 0.56 },
     uFogColor: { value: new THREE.Color('#dce9f2') },
     uFogDensity: { value: 0.0022 },
     uFogHeightBase: { value: 8.0 },
     uFogHeightFalloff: { value: 0.045 },
   };
+
+  let disposed = false;
+  void loadPBRTextureSet('aerial_grass_rock').then((set) => {
+    if (disposed || !set) return;
+    uniforms.uGrassAlbedo.value = set.albedo;
+    uniforms.uGrassNormal.value = set.normal;
+  });
+  void loadPBRTextureSet('cliff_side').then((set) => {
+    if (disposed || !set) return;
+    uniforms.uCliffAlbedo.value = set.albedo;
+    uniforms.uCliffNormal.value = set.normal;
+  });
 
   const material = new THREE.ShaderMaterial({
     uniforms,
@@ -102,15 +63,17 @@ export function createTriplanarTerrainMaterial(): TerrainMaterialController {
       }
     `,
     fragmentShader: /* glsl */ `
-      uniform sampler2D uNoiseTex;
+      uniform sampler2D uGrassAlbedo;
+      uniform sampler2D uGrassNormal;
+      uniform sampler2D uCliffAlbedo;
+      uniform sampler2D uCliffNormal;
       uniform vec3 uSunDir;
       uniform vec3 uSunColor;
       uniform vec3 uHemiSky;
       uniform vec3 uHemiGround;
-      uniform vec3 uGrassColor;
-      uniform vec3 uDryGrassColor;
-      uniform vec3 uRockColor;
-      uniform vec3 uCliffStrataColor;
+      uniform vec3 uGrassTint;
+      uniform vec3 uRockTint;
+      uniform float uAmbientLift;
       uniform vec3 uFogColor;
       uniform float uFogDensity;
       uniform float uFogHeightBase;
@@ -119,52 +82,53 @@ export function createTriplanarTerrainMaterial(): TerrainMaterialController {
       varying vec3 vWorldPos;
       varying vec3 vWorldNormal;
 
-      // World-space triplanar sampling (eliminates UV stretching on steep cliffs)
-      vec3 sampleTriplanar(vec3 wp, vec3 n, float scale) {
+      vec3 triplanarSample(sampler2D tex, vec3 wp, vec3 n, float scale) {
         vec3 blend = pow(abs(n), vec3(4.0));
         blend /= max(blend.x + blend.y + blend.z, 0.0001);
-
-        vec3 xProj = texture2D(uNoiseTex, wp.zy * scale).rgb;
-        vec3 yProj = texture2D(uNoiseTex, wp.xz * scale).rgb;
-        vec3 zProj = texture2D(uNoiseTex, wp.xy * scale).rgb;
-        return xProj * blend.x + yProj * blend.y + zProj * blend.z;
+        vec3 xP = texture2D(tex, wp.zy * scale).rgb;
+        vec3 yP = texture2D(tex, wp.xz * scale).rgb;
+        vec3 zP = texture2D(tex, wp.xy * scale).rgb;
+        return xP * blend.x + yP * blend.y + zP * blend.z;
       }
 
       void main() {
         vec3 N = normalize(vWorldNormal);
         vec3 L = normalize(uSunDir);
 
-        vec3 macroSample = sampleTriplanar(vWorldPos, N, 0.022);
-        vec3 detailSample = sampleTriplanar(vWorldPos, N, 0.14);
+        // Two-scale world-space triplanar blending breaks repetition while staying sharp up close
+        vec3 grassClose = triplanarSample(uGrassAlbedo, vWorldPos, N, 0.085);
+        vec3 grassFar = triplanarSample(uGrassAlbedo, vWorldPos, N, 0.018);
+        vec3 grassAlb = mix(grassClose, grassFar, 0.35) * uGrassTint;
 
-        // Coastal meadow blending (lush green + sunlit golden grass patches)
-        vec3 grassCol = mix(uGrassColor, uDryGrassColor, smoothstep(0.32, 0.72, macroSample.r));
-        grassCol *= mix(0.82, 1.16, detailSample.r);
+        vec3 cliffClose = triplanarSample(uCliffAlbedo, vWorldPos, N, 0.09);
+        vec3 cliffFar = triplanarSample(uCliffAlbedo, vWorldPos, N, 0.022);
+        vec3 cliffAlb = mix(cliffClose, cliffFar, 0.38) * uRockTint;
 
-        // Sandstone / granite rock strata on vertical cliff surfaces (subtle organic variation)
-        float strataBlend = mix(0.35, 0.72, macroSample.g) * 0.55 + macroSample.r * 0.45;
-        vec3 rockCol = mix(uRockColor, uCliffStrataColor, smoothstep(0.28, 0.82, strataBlend));
-        rockCol *= mix(0.84, 1.14, detailSample.b);
+        // Subtle triplanar micro-normal relief
+        vec3 grassN = triplanarSample(uGrassNormal, vWorldPos, N, 0.085) * 2.0 - 1.0;
+        vec3 cliffN = triplanarSample(uCliffNormal, vWorldPos, N, 0.09) * 2.0 - 1.0;
 
-        // Slope mask: flatter areas hold grass, steeper slopes expose triplanar rock
+        // Slope-driven blending: flat areas = grass/moss, steep faces = cliff rock
         float slope = clamp(1.0 - abs(N.y), 0.0, 1.0);
-        float rockMask = smoothstep(0.26, 0.56, slope + (macroSample.r - 0.5) * 0.16);
-        vec3 albedo = mix(grassCol, rockCol, rockMask);
+        float rockMask = smoothstep(0.24, 0.54, slope + (grassFar.r - 0.45) * 0.22);
 
-        // Subtle dirt/gravel near lower shoreline elevation
-        float shoreBlend = smoothstep(4.5, 0.0, vWorldPos.y);
-        albedo = mix(albedo, vec3(0.56, 0.50, 0.39), shoreBlend * 0.45);
+        vec3 albedo = mix(grassAlb, cliffAlb, rockMask);
+        vec3 detailN = mix(grassN, cliffN, rockMask);
+        vec3 perturbedN = normalize(N + detailN * 0.35);
 
-        // Natural lighting with warm golden sunlight & sky bounce
-        float NdotL = max(dot(N, L), 0.0);
-        float wrapDiff = max((dot(N, L) + 0.25) / 1.25, 0.0);
-        vec3 hemi = mix(uHemiGround, uHemiSky, N.y * 0.5 + 0.5) * 0.58;
-        vec3 lit = albedo * (hemi + uSunColor * mix(wrapDiff, NdotL, 0.72) * 1.1);
+        // Sandy shoreline band near sea level y = 0
+        float shore = smoothstep(2.8, 0.0, vWorldPos.y);
+        albedo = mix(albedo, vec3(0.46, 0.41, 0.33), shore * 0.52);
 
-        // Exponential valley height fog
+        float NdotL = max(dot(perturbedN, L), 0.0);
+        float wrapDiff = max((dot(perturbedN, L) + 0.3) / 1.3, 0.0);
+        vec3 hemi = mix(uHemiGround, uHemiSky, perturbedN.y * 0.5 + 0.5) * uAmbientLift;
+        vec3 lit = albedo * (hemi + uSunColor * mix(wrapDiff, NdotL, 0.68) * 1.15);
+
+        // Exponential distance + valley height fog
         float dist = length(cameraPosition - vWorldPos);
         float heightFactor = exp(-max(0.0, vWorldPos.y - uFogHeightBase) * uFogHeightFalloff);
-        float fogAmt = 1.0 - exp(-pow(dist * uFogDensity, 1.45) * (0.65 + heightFactor * 0.7));
+        float fogAmt = 1.0 - exp(-pow(dist * uFogDensity, 1.45) * (0.65 + heightFactor * 0.68));
         fogAmt = clamp(fogAmt, 0.0, 1.0);
 
         gl_FragColor = vec4(mix(lit, uFogColor, fogAmt), 1.0);
@@ -187,14 +151,18 @@ export function createTriplanarTerrainMaterial(): TerrainMaterialController {
       uniforms.uFogHeightBase.value = heightBase;
       uniforms.uFogHeightFalloff.value = heightFalloff;
     },
-    setPalette(grassHex, dryGrassHex, rockHex, cliffStrataHex): void {
-      uniforms.uGrassColor.value.set(grassHex);
-      uniforms.uDryGrassColor.value.set(dryGrassHex);
-      uniforms.uRockColor.value.set(rockHex);
-      uniforms.uCliffStrataColor.value.set(cliffStrataHex);
+    setPalette(grassTintHex, rockTintHex, ambientLift): void {
+      uniforms.uGrassTint.value.set(grassTintHex);
+      uniforms.uRockTint.value.set(rockTintHex);
+      if (typeof ambientLift === 'number') {
+        uniforms.uAmbientLift.value = ambientLift;
+      }
     },
     dispose(): void {
-      noiseTex.dispose();
+      disposed = true;
+      fallbackGrass.dispose();
+      fallbackRock.dispose();
+      fallbackNormal.dispose();
       material.dispose();
     },
   };
