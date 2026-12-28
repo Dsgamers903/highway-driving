@@ -20,6 +20,7 @@ import {
   init as initVisuals,
   render,
   syncTrackChunks,
+  setPreset,
   dispose as disposeVisuals,
 } from './visuals/index';
 import { sampleTrack } from './mechanics/trackGenerator';
@@ -31,8 +32,14 @@ if (!app) {
 
 const speedEl = document.getElementById('speed-value');
 const distanceEl = document.getElementById('distance-value');
+const modeEl = document.getElementById('mode-label');
 const btnCar = document.getElementById('btn-car');
 const btnBike = document.getElementById('btn-bike');
+const presetButtons = [
+  { id: 'chill-morning', label: 'Chill Morning', el: document.getElementById('btn-preset-chill') },
+  { id: 'night-dystopian', label: 'Night Dystopian', el: document.getElementById('btn-preset-night') },
+  { id: 'japanese-spring', label: 'Japanese Spring', el: document.getElementById('btn-preset-spring') },
+];
 
 const mechanics = initMechanics();
 const initialChunks = getActiveTrackChunks();
@@ -69,6 +76,27 @@ window.addEventListener('keydown', (event) => {
   if (event.code === 'Digit1' || event.code === 'Numpad1') switchVehicle('car');
   if (event.code === 'Digit2' || event.code === 'Numpad2') switchVehicle('bike');
 });
+
+let activePreset = 'chill-morning';
+
+function switchPreset(presetId) {
+  if (presetId === activePreset) return;
+  setPreset(visuals, presetId);
+  activePreset = presetId;
+  for (const preset of presetButtons) {
+    preset.el?.classList.toggle('active', preset.id === presetId);
+    if (preset.id === presetId && modeEl) {
+      modeEl.textContent = `Highway · ${preset.label}`;
+    }
+  }
+}
+
+for (const preset of presetButtons) {
+  preset.el?.addEventListener('click', () => {
+    switchPreset(preset.id);
+    preset.el.blur();
+  });
+}
 
 /** Roll the vehicle around its local forward axis to match road bank. */
 function applyRoadBank(telemetry) {
