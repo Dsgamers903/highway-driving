@@ -1,7 +1,6 @@
 import type { VehiclePhysicsConfig } from '../core/types';
 import type { TrackGenerator, TrackLocation } from './trackGenerator';
 import type { SimulationState, SurfaceType } from './types';
-import { wrapAngle } from './vehicles/shared';
 
 export function detectSurface(location: TrackLocation): SurfaceType {
   const distance = Math.abs(location.offset);
@@ -11,7 +10,7 @@ export function detectSurface(location: TrackLocation): SurfaceType {
   return 'offroad';
 }
 
-/** Constrain the vehicle to the rail and remove outward velocity on impact. */
+/** Resolve contact in world space, preserving the vehicle's orientation. */
 export function resolveCollision(state: SimulationState, config: VehiclePhysicsConfig, track: TrackGenerator): TrackLocation {
   let location = track.locate(state.x, state.z);
   const limit = location.point.roadWidth / 2 + location.point.shoulderWidth + 0.14 - config.halfWidth;
@@ -20,16 +19,26 @@ export function resolveCollision(state: SimulationState, config: VehiclePhysicsC
     const tangent = location.point.tangent;
     const horizontal = Math.hypot(tangent.x, tangent.z);
     const rightX = -tangent.z / horizontal, rightZ = tangent.x / horizontal;
-    const trackHeading = Math.atan2(-tangent.x, -tangent.z);
-    const relativeHeading = wrapAngle(state.heading - trackHeading);
-    const outward = side * (-Math.sin(relativeHeading) * state.speed + Math.cos(relativeHeading) * state.lateralSpeed);
-    state.x = location.point.pos.x + rightX * side * limit;
-    state.z = location.point.pos.z + rightZ * side * limit;
+    const normalX = side * rightX, normalZ = side * rightZ;
+    const forwardX = -Math.sin(state.heading), forwardZ = -Math.cos(state.heading);
+    const bodyRightX = Math.cos(state.heading), bodyRightZ = -Math.sin(state.heading);
+    let vx = forwardX * state.speed + bodyRightX * state.lateralSpeed;
+    let vz = forwardZ * state.speed + bodyRightZ * state.lateralSpeed;
+    const outward = vx * normalX + vz * normalZ;
+    const inset = Math.max(0, limit - 0.015);
+    state.x = location.point.pos.x + normalX * inset;
+    state.z = location.point.pos.z + normalZ * inset;
     if (outward > 0) {
-      state.speed *= 1 - Math.min(0.14, outward * 0.012);
-      state.lateralSpeed *= 0.35;
-      state.heading = wrapAngle(state.heading - relativeHeading * Math.min(0.65, outward * 0.06));
-      state.yawRate *= 0.5;
+      // Remove the outward component. Friction acts along the rail and grows
+      // with the fraction of the impact velocity directed into the barrier.
+      const impact = Math.min(1, outward / Math.max(0.001, Math.hypot(vx, vz)));
+      vx -= outward * normalX;
+      vz -= outward * normalZ;
+      const friction = Math.min(0.8, 0.65 * impact ** 2.5);
+      vx *= 1 - friction;
+      vz *= 1 - friction;
+      state.speed = vx * forwardX + vz * forwardZ;
+      state.lateralSpeed = vx * bodyRightX + vz * bodyRightZ;
     }
     location = track.locate(state.x, state.z);
   }

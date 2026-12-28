@@ -13,6 +13,7 @@ export interface VehicleTuning {
 }
 
 const G = 9.81;
+export const BOOST_SPEED_MULTIPLIER = 1.18;
 const GEAR_RATIOS = [3.6, 2.35, 1.72, 1.32, 1.04, 0.82];
 
 function transmission(state: SimulationState, config: VehiclePhysicsConfig, throttle: number, dt: number): number {
@@ -65,6 +66,7 @@ export function stepDynamics(
   const brake = clamp(input.brake, 0, 1);
   const steer = clamp(input.steer, -1, 1);
   const oldSpeed = state.speed;
+  state.boostLevel = approach(state.boostLevel, input.boost && throttle > 0 && brake === 0 && !input.handbrake ? 1 : 0, 8, dt);
   const grip = state.surfaceType === 'asphalt' ? 1 : state.surfaceType === 'shoulder' ? 0.7 : 0.4;
   const resistance = state.surfaceType === 'asphalt' ? 1 : state.surfaceType === 'shoulder' ? 2.3 : 4;
   const gearTorque = transmission(state, config, throttle, dt);
@@ -72,22 +74,26 @@ export function stepDynamics(
   let acceleration = 0;
   state.isBraking = brake > 0.05 || input.handbrake;
   if (input.handbrake) {
-    acceleration = -Math.sign(state.speed) * config.handbrakeDeceleration;
+    acceleration = -Math.sign(state.speed) * Math.min(config.handbrakeDeceleration, 11 * grip);
   } else if (brake > 0) {
     acceleration = state.speed > 0.15
-      ? -config.brakeDeceleration * brake
+      ? -Math.min(config.brakeDeceleration, tuning.grip * G * 1.45) * brake * grip
       : -config.acceleration * 0.45 * brake;
   } else if (throttle > 0) {
     acceleration = state.speed < -0.15 ? config.brakeDeceleration * throttle
       : config.acceleration * throttle * (1 - 0.55 * speedRatio) *
         (0.85 + 0.15 * gearTorque) * Math.sqrt(grip) *
-        (input.boost ? 1 + 0.22 * (1 - speedRatio * 0.7) : 1);
+        (1 + 0.65 * state.boostLevel);
   } else {
     const engineBraking = Math.abs(state.speed) > 1 ? 0.7 * state.rpm / Math.max(1, state.gear * 0.45) : 0;
     const drag = (config.coastDrag + Math.abs(state.speed) * 0.05 + engineBraking) * resistance;
     acceleration = -Math.sign(state.speed) * Math.min(drag, Math.abs(state.speed) / dt);
   }
   // Gravity along the road tangent gives hills a consistent effect.
+  const permittedSpeed = config.maxSpeed * (1 + (BOOST_SPEED_MULTIPLIER - 1) * state.boostLevel);
+  if (state.speed > permittedSpeed) {
+    acceleration = Math.min(acceleration, -2.5 - (state.speed - permittedSpeed) * 0.8);
+  }
   acceleration -= G * location.point.tangent.y;
   let nextSpeed = state.speed + acceleration * dt;
   // Rolling resistance holds a stationary vehicle on ordinary highway grades.
@@ -95,7 +101,8 @@ export function stepDynamics(
   if (input.handbrake && Math.sign(nextSpeed) !== Math.sign(state.speed)) nextSpeed = 0;
   if (brake > 0 && state.speed > 0.15) nextSpeed = Math.max(0, nextSpeed);
   if (throttle > 0 && state.speed < -0.15) nextSpeed = Math.min(0, nextSpeed);
-  state.speed = clamp(nextSpeed, -config.maxReverseSpeed, config.maxSpeed);
+  if (state.speed <= permittedSpeed && nextSpeed > permittedSpeed) nextSpeed = permittedSpeed;
+  state.speed = clamp(nextSpeed, -config.maxReverseSpeed, config.maxSpeed * BOOST_SPEED_MULTIPLIER);
   state.longitudinalG = clamp((state.speed - oldSpeed) / dt / G, -3, 3);
 
   const sensitivity = 1 / (1 + (Math.abs(state.speed) / 12) ** 2);
@@ -110,14 +117,19 @@ export function stepDynamics(
   const targetSteer = commandedSteer - counterSteer;
   state.steerAngle = approach(state.steerAngle, targetSteer, config.steerSpeed * 2.4, dt);
   const requestedYaw = state.speed / config.wheelbase * Math.tan(state.steerAngle);
-  const maxLateral = tuning.grip * grip * G * (input.handbrake ? tuning.handbrakeGrip : 1);
+  const tireLoad = clamp(Math.abs(state.longitudinalG) / (tuning.grip * grip * 1.6), 0, 0.85);
+  const maxLateral = tuning.grip * grip * G * Math.sqrt(1 - tireLoad ** 2) *
+    (input.handbrake ? tuning.handbrakeGrip : 1);
   const maxYaw = maxLateral / Math.max(1, Math.abs(state.speed));
-  const targetYaw = clamp(requestedYaw, -maxYaw, maxYaw);
+  const recoveryYaw = -state.lateralSpeed / Math.max(5, Math.abs(state.speed)) * 1.5;
+  const targetYaw = clamp(requestedYaw + recoveryYaw, -maxYaw, maxYaw);
   state.yawRate = approach(state.yawRate, targetYaw, tuning.bike ? 12 : 8, dt);
   state.lateralG = clamp(state.speed * state.yawRate / G, -3, 3);
-  const excess = requestedYaw - targetYaw;
+  const excess = requestedYaw - clamp(requestedYaw, -maxYaw, maxYaw);
   const slipTarget = clamp(excess * Math.abs(state.speed) * (input.handbrake ? 0.9 : 0.45), -10, 10);
-  state.lateralSpeed = approach(state.lateralSpeed, slipTarget, grip * 4, dt);
+  const relaxedSlip = approach(state.lateralSpeed, slipTarget, grip * 4, dt);
+  const maxSlipChange = tuning.grip * grip * G * dt;
+  state.lateralSpeed += clamp(relaxedSlip - state.lateralSpeed, -maxSlipChange, maxSlipChange);
   state.isDrifting = Math.abs(state.lateralSpeed) > 1.5 ||
     (input.handbrake && Math.abs(state.speed) > 7 && Math.abs(steer) > 0.15);
 

@@ -10,7 +10,7 @@ const HINTS: LandmarkHint[] = ['open_valley', 'coastal_cliff', 'overpass', 'tunn
 function control(s: number): Vector3 {
   return {
     x: 38 * Math.sin(s / 210) + 13 * Math.sin(s / 93) + 50 * Math.sin(s / 520),
-    y: 12 * Math.sin(s / 170) + 4 * Math.sin(s / 67),
+    y: 18 + 6 * Math.sin(s / 170) + 3 * Math.sin(s / 67),
     z: -s,
   };
 }
@@ -18,7 +18,7 @@ function control(s: number): Vector3 {
 function derivative(s: number): Vector3 {
   return {
     x: 38 / 210 * Math.cos(s / 210) + 13 / 93 * Math.cos(s / 93) + 50 / 520 * Math.cos(s / 520),
-    y: 12 / 170 * Math.cos(s / 170) + 4 / 67 * Math.cos(s / 67),
+    y: 6 / 170 * Math.cos(s / 170) + 3 / 67 * Math.cos(s / 67),
     z: -1,
   };
 }
