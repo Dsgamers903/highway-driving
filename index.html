@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='6' fill='%234f8fd4'/><path d='M8 28L13 4h6l5 24z' fill='%233f454c'/><line x1='16' y1='6' x2='16' y2='26' stroke='%23fff' stroke-width='2' stroke-dasharray='4 4'/></svg>" />
+    <title>Highway Driving Simulator — Prototype</title>
+  </head>
+  <body>
+    <canvas id="game-canvas"></canvas>
+
+    <div id="hud">
+      <div class="hud-top-left">
+        <div class="badge" id="mode-label">Highway · Chill Morning</div>
+        <div class="vehicle-switch">
+          <button id="btn-car" class="active" type="button">Car (1)</button>
+          <button id="btn-bike" type="button">Bike (2)</button>
+        </div>
+      </div>
+
+      <div class="hud-bottom-right">
+        <div class="speed-readout">
+          <span id="speed-value">0</span>
+          <span class="speed-unit">km/h</span>
+        </div>
+        <div class="distance-readout" id="distance-value">0.00 km</div>
+      </div>
+
+      <div class="hud-bottom-left">
+        <span><kbd>W</kbd>/<kbd>S</kbd> or <kbd>↑</kbd>/<kbd>↓</kbd> Gas / Brake</span>
+        <span><kbd>A</kbd>/<kbd>D</kbd> or <kbd>←</kbd>/<kbd>→</kbd> Steer</span>
+        <span><kbd>Space</kbd> Handbrake</span>
+        <span><kbd>1</kbd>/<kbd>2</kbd> Switch Vehicle</span>
+        <span><kbd>R</kbd> Reset</span>
+      </div>
+    </div>
+
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>
