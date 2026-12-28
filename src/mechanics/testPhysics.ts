@@ -135,6 +135,7 @@ const railState: SimulationState = {
   heading: Math.atan2(-point.tangent.x, -point.tangent.z) - 0.4,
   speed: 20, steerAngle: 0, leanAngle: 0, pitchAngle: 0, wheelSpin: 0, distanceTraveled: 0,
   lateralSpeed: 0, yawRate: 0, boostLevel: 0, rpm: 0.5, gear: 2, longitudinalG: 0, lateralG: 0,
+  surfaceGrip: 1, surfaceResistance: 1, frontSlip: 0, rearSlip: 0,
   isBraking: false, isDrifting: false, surfaceType: 'offroad',
   suspensionCompression: [0.35, 0.35, 0.35, 0.35], suspensionVelocity: [0, 0, 0, 0],
 };
@@ -156,15 +157,30 @@ function alongRoad(state: SimulationState): number {
 const glance = impact(15), moderate = impact(45), headOn = impact(88);
 assert(alongRoad(glance) > 18 && alongRoad(moderate) < alongRoad(glance) &&
   alongRoad(headOn) < 2, 'Rail impulse or friction response failed');
+let banked = sampleTrack(0);
+for (let s = 0; s < 2000 && Math.abs(banked.bankAngle) < 0.04; s += 10) banked = sampleTrack(s);
+assert(Math.abs(banked.bankAngle) >= 0.04, 'Missing banked test section');
+const bankHorizontal = Math.hypot(banked.tangent.x, banked.tangent.z);
+const bankRightX = -banked.tangent.z / bankHorizontal, bankRightZ = banked.tangent.x / bankHorizontal;
+const bankContact = {
+  ...railState, x: banked.pos.x + bankRightX * 15, z: banked.pos.z + bankRightZ * 15,
+  heading: Math.atan2(-banked.tangent.x, -banked.tangent.z) - 0.25, speed: 30,
+};
+const bankHeading = bankContact.heading;
+const bankLocation = resolveCollision(bankContact, carConfig, track);
+assert(bankContact.heading === bankHeading && Number.isFinite(bankContact.y) &&
+  Math.abs(bankContact.y - (bankLocation.point.pos.y - bankLocation.offset * Math.tan(bankLocation.point.bankAngle))) < 1e-6,
+  'Banked rail contact failed');
 const scrape = impact(15);
 for (let i = 0; i < 120; i++) {
   const location = track.locate(scrape.x, scrape.z);
-  stepCar(scrape, { ...idleInput(), throttle: 0.3, steer: 0.3 }, location, 1 / 60);
+  stepCar(scrape, { ...idleInput(), throttle: 0.3, steer: 0.8 }, location, 1 / 60);
   const contact = resolveCollision(scrape, carConfig, track);
   assert(Math.abs(contact.offset) <= contact.point.roadWidth / 2 + contact.point.shoulderWidth &&
     Number.isFinite(scrape.speed) && Math.abs(scrape.speed) < 60, 'Repeated contact unstable');
 }
-assert(track.locate(scrape.x, scrape.z).offset < point.roadWidth / 2, 'Vehicle could not steer away');
+assert(track.locate(scrape.x, scrape.z).offset < point.roadWidth / 2,
+  `Vehicle could not steer away: offset ${track.locate(scrape.x, scrape.z).offset}, speed ${scrape.speed}`);
 
 // Verify suspension load transfer, shifting, drift and surface-dependent resistance.
 const flatLocation = { ...atOffset(0), point: { ...point, tangent: { ...point.tangent, y: 0 } } };
@@ -182,13 +198,34 @@ for (let i = 0; i < 20; i++) stepCar(accelerating, { ...idleInput(), brake: 1 },
 assert(accelerating.suspensionCompression[0] > accelerating.suspensionCompression[2], 'Brake dive failed');
 const asphalt = freshState(), offroad = freshState();
 offroad.surfaceType = 'offroad';
-stepCar(asphalt, idleInput(), flatLocation, 1 / 60);
 stepCar(offroad, idleInput(), flatLocation, 1 / 60);
+assert(offroad.surfaceGrip < 1 && offroad.surfaceGrip > 0.5, 'Surface grip changed discontinuously');
+for (let i = 0; i < 60; i++) {
+  stepCar(asphalt, idleInput(), flatLocation, 1 / 60);
+  stepCar(offroad, idleInput(), flatLocation, 1 / 60);
+}
 assert(offroad.speed < asphalt.speed, 'Offroad rolling resistance failed');
 const drifting = freshState();
 drifting.speed = 35;
 for (let i = 0; i < 20; i++) stepCar(drifting, { ...idleInput(), steer: 1, handbrake: true }, flatLocation, 1 / 60);
 assert(drifting.isDrifting, 'Handbrake drift failed');
+const recoveryStart = Math.abs(drifting.lateralSpeed) + Math.abs(drifting.yawRate);
+for (let i = 0; i < 240; i++) stepCar(drifting, idleInput(), flatLocation, 1 / 60);
+assert(Math.abs(drifting.lateralSpeed) + Math.abs(drifting.yawRate) < recoveryStart,
+  `Car failed to recover after releasing handbrake: ${recoveryStart} -> ${Math.abs(drifting.lateralSpeed) + Math.abs(drifting.yawRate)}`);
+const parked = freshState();
+parked.speed = 0;
+for (let i = 0; i < 120; i++) stepCar(parked, { ...idleInput(), steer: 1 }, flatLocation, 1 / 60);
+assert(Math.abs(parked.yawRate) < 1e-8 && Math.abs(parked.speed) < 1e-8, 'Low-speed steering instability');
+const gentle = freshState();
+for (let i = 0; i < 60; i++) stepCar(gentle, { ...straight, steer: 0.15 }, flatLocation, 1 / 60);
+assert(gentle.yawRate > 0 && gentle.lateralG > 0 &&
+  gentle.suspensionCompression[1] > gentle.suspensionCompression[0], 'Axle forces or roll direction failed');
+const shoulder = freshState();
+shoulder.surfaceType = 'shoulder';
+for (let i = 0; i < 60; i++) stepCar(shoulder, idleInput(), flatLocation, 1 / 60);
+assert(offroad.surfaceGrip < shoulder.surfaceGrip && shoulder.surfaceGrip < asphalt.surfaceGrip,
+  'Surface grip ordering failed');
 const bike = freshState();
 bike.suspensionCompression = [0.35, 0.35];
 bike.suspensionVelocity = [0, 0];

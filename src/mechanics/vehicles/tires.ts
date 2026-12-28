@@ -1,0 +1,45 @@
+import type { SimulationState } from '../types';
+import { approach, clamp } from '../types';
+
+const G = 9.81;
+
+// A normalized, load-sensitive tyre curve. Forces are expressed per unit mass.
+function lateralForce(slip: number, load: number, nominal: number, grip: number, longitudinal: number): number {
+  const mu = grip * Math.pow(clamp(load / nominal, 0.3, 2), -0.08);
+  const capacity = mu * G * load;
+  const longitudinalForce = Math.abs(longitudinal) * G * load;
+  const available = Math.sqrt(Math.max(0, capacity ** 2 - longitudinalForce ** 2));
+  const shape = Math.sin(1.3 * Math.atan(7.5 * slip));
+  return -available * shape;
+}
+
+/** Integrate a two-axle bicycle model in short substeps for stable tyre forces. */
+export function stepCarTires(state: SimulationState, wheelbase: number, grip: number, handbrake: boolean, dt: number): void {
+  const frontFraction = 0.52;
+  const lf = wheelbase * (1 - frontFraction), lr = wheelbase * frontFraction;
+  const inertiaPerMass = 0.25 * wheelbase ** 2;
+  const frontLoad = clamp(frontFraction - state.longitudinalG * 0.55 / wheelbase, 0.25, 0.78);
+  const rearLoad = 1 - frontLoad;
+  const substep = dt / 4;
+  let lateral = 0;
+  for (let i = 0; i < 4; i++) {
+    const speed = Math.max(3, state.speed);
+    const frontTarget = Math.atan2(state.lateralSpeed - state.yawRate * lf, speed) + state.steerAngle;
+    const rearTarget = Math.atan2(state.lateralSpeed + state.yawRate * lr, speed);
+    const relaxation = speed / 0.55;
+    state.frontSlip = approach(state.frontSlip, frontTarget, relaxation, substep);
+    state.rearSlip = approach(state.rearSlip, rearTarget, relaxation, substep);
+    const front = lateralForce(state.frontSlip, frontLoad, frontFraction, grip, state.longitudinalG * 0.7);
+    const rear = lateralForce(state.rearSlip, rearLoad, 1 - frontFraction,
+      grip * (handbrake ? 0.48 : 1), state.longitudinalG * (handbrake ? 1.5 : 1.15));
+    lateral = front + rear;
+    state.lateralSpeed += lateral * substep;
+    state.yawRate = clamp(state.yawRate + (-front * lf + rear * lr) / inertiaPerMass * substep, -4, 4);
+    // Rotate velocity into the new body frame without creating kinetic energy.
+    const angle = state.yawRate * substep;
+    const forward = state.speed * Math.cos(angle) - state.lateralSpeed * Math.sin(angle);
+    state.lateralSpeed = state.speed * Math.sin(angle) + state.lateralSpeed * Math.cos(angle);
+    state.speed = forward;
+  }
+  state.lateralG = clamp(-lateral / G, -3, 3);
+}
