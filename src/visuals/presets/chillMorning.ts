@@ -9,6 +9,7 @@ import { createSoftParticleTexture, type RenderPipeline } from '../pipeline';
 import type { GraphicsConfig } from '../types';
 import type { WorldVisualManager } from '../world';
 import { loadPresetHDRI } from '../world/assetLibrary';
+import { createPresetPropScatter } from '../world/propScatter';
 import type { ActivePresetRuntime, VisualPresetModule } from './types';
 
 function createGoldenHourSkyTexture(): THREE.CanvasTexture {
@@ -160,6 +161,7 @@ export const chillMorningPreset: VisualPresetModule = {
     world.asphalt.setFog(fogHex, fogDensity, fogHeightBase, fogHeightFalloff);
     world.asphalt.setWetness(0.0);
     world.asphalt.setNightNeon(false);
+    world.asphalt.setPlanarReflection(null, null, 0);
     world.asphalt.setDapple(0.0);
     world.asphalt.setMarkings('#dce0e4', '#d99e28', 1.0);
     world.asphalt.setDoubleCenterLine(true);
@@ -182,12 +184,18 @@ export const chillMorningPreset: VisualPresetModule = {
     motes.points.visible = config.enableSoftParticles;
     scene.add(motes.points);
 
+    // Place real CC0 Poly Haven glTF shrub_02 & concrete_road_barrier_02 props
+    const propScatter = createPresetPropScatter(scene, 'chill-morning', world.getChunks());
+
     let lastTime = 0;
     let smoothTunnelFade = 0;
 
     return {
       id: 'chill-morning',
       envMap,
+      onChunksChanged(chunks): void {
+        propScatter.syncChunks(chunks);
+      },
       update(
         playerPos: THREE.Vector3,
         camera: THREE.PerspectiveCamera,
@@ -234,6 +242,7 @@ export const chillMorningPreset: VisualPresetModule = {
       },
       dispose(): void {
         disposed = true;
+        propScatter.dispose();
         scene.remove(motes.points);
         motes.dispose();
         moteTex.dispose();

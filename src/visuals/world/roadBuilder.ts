@@ -6,7 +6,11 @@
 import * as THREE from 'three';
 import type { TrackChunk, TrackPoint } from '../types';
 import type { FoliageController } from './foliage';
-import { sampleContinuousTerrainY, sampleGlobalHintWeights } from './terrainField';
+import {
+  sampleContinuousTerrainNormal,
+  sampleContinuousTerrainY,
+  sampleGlobalHintWeights,
+} from './terrainField';
 
 export interface RoadChunkMaterials {
   asphalt: THREE.ShaderMaterial;
@@ -185,11 +189,11 @@ function buildTerrainSide(
   const crossSteps = distances.length;
 
   const positions: number[] = [];
+  const normals: number[] = [];
   const indices: number[] = [];
 
   for (let i = 0; i < frames.length; i += 1) {
     const f = frames[i];
-    // Horizontal outward direction (flatRight) avoids vertical twist/fins on banked corners!
     const edgeX = f.pos.x + f.flatRight.x * side * (f.halfTotalWidth + 0.04);
     const edgeZ = f.pos.z + f.flatRight.z * side * (f.halfTotalWidth + 0.04);
 
@@ -197,8 +201,20 @@ function buildTerrainSide(
       const d = distances[j];
       const wx = edgeX + f.flatRight.x * side * d;
       const wz = edgeZ + f.flatRight.z * side * d;
-      const wy = sampleContinuousTerrainY(wx, wz, f.pos.y, Math.max(0, d), side, f.hint);
+      const safeD = Math.max(0, d);
+      const wy = sampleContinuousTerrainY(wx, wz, f.pos.y, safeD, side, f.hint);
+      const [nx, ny, nz] = sampleContinuousTerrainNormal(
+        wx,
+        wz,
+        f.pos.y,
+        safeD,
+        side,
+        f.flatRight.x,
+        f.flatRight.z,
+        f.hint,
+      );
       positions.push(wx, wy, wz);
+      normals.push(nx, ny, nz);
     }
 
     if (i < frames.length - 1) {
@@ -207,7 +223,6 @@ function buildTerrainSide(
         const b = a + 1;
         const c = a + crossSteps;
         const dIdx = c + 1;
-        // Front-face normals strictly pointing UP (+Y) on both sides
         if (side === 1) {
           indices.push(a, b, c, b, dIdx, c);
         } else {
@@ -217,10 +232,52 @@ function buildTerrainSide(
     }
   }
 
+  // Downward seam skirts at chunk boundary rows (i = 0, i = last) & far edge to hide sub-pixel cracks
+  const skirtDrop = 4.5;
+  const addSkirtAlongRow = (rowIdx: number): void => {
+    const baseVertexCount = positions.length / 3;
+    const f = frames[rowIdx];
+    const edgeX = f.pos.x + f.flatRight.x * side * (f.halfTotalWidth + 0.04);
+    const edgeZ = f.pos.z + f.flatRight.z * side * (f.halfTotalWidth + 0.04);
+
+    for (let j = 0; j < crossSteps; j += 1) {
+      const d = distances[j];
+      const wx = edgeX + f.flatRight.x * side * d;
+      const wz = edgeZ + f.flatRight.z * side * d;
+      const wy = sampleContinuousTerrainY(wx, wz, f.pos.y, Math.max(0, d), side, f.hint);
+      positions.push(wx, wy, wz, wx, wy - skirtDrop, wz);
+      normals.push(0, 1, 0, 0, 1, 0);
+      if (j < crossSteps - 1) {
+        const p = baseVertexCount + j * 2;
+        indices.push(p, p + 1, p + 2, p + 1, p + 3, p + 2);
+      }
+    }
+  };
+  addSkirtAlongRow(0);
+  addSkirtAlongRow(frames.length - 1);
+
+  // Far-edge downward skirt (prevents sky gaps under terrain silhouette at wide free-cam zoom)
+  const farBase = positions.length / 3;
+  const lastD = distances[crossSteps - 1];
+  for (let i = 0; i < frames.length; i += 1) {
+    const f = frames[i];
+    const edgeX = f.pos.x + f.flatRight.x * side * (f.halfTotalWidth + 0.04);
+    const edgeZ = f.pos.z + f.flatRight.z * side * (f.halfTotalWidth + 0.04);
+    const wx = edgeX + f.flatRight.x * side * lastD;
+    const wz = edgeZ + f.flatRight.z * side * lastD;
+    const wy = sampleContinuousTerrainY(wx, wz, f.pos.y, lastD, side, f.hint);
+    positions.push(wx, wy, wz, wx, wy - 18.0, wz);
+    normals.push(f.flatRight.x * side, 0, f.flatRight.z * side, f.flatRight.x * side, 0, f.flatRight.z * side);
+    if (i < frames.length - 1) {
+      const p = farBase + i * 2;
+      indices.push(p, p + 1, p + 2, p + 1, p + 3, p + 2);
+    }
+  }
+
   const geo = new THREE.BufferGeometry();
   geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  geo.setAttribute('normal', new THREE.Float32BufferAttribute(normals, 3));
   geo.setIndex(indices);
-  geo.computeVertexNormals();
 
   const mesh = new THREE.Mesh(geo, material);
   mesh.receiveShadow = true;
@@ -290,23 +347,74 @@ function buildTunnelBore(
     shell.receiveShadow = true;
     grp.add(shell);
 
-    // Concrete portal collar arches at chunk boundary transitions (where tunnel starts or ends)
-    const addPortalCollar = (idx: number): void => {
+    // Solid concrete portal headwall + flared retaining wing walls + lit portal rim beacons
+    const addPortalHeadwall = (idx: number, isEntrance: boolean): void => {
       const f = frames[idx];
-      const hw = f.halfTotalWidth + 0.95;
-      const collarGeo = new THREE.TorusGeometry(hw, 0.72, 10, 22, Math.PI);
-      collarGeo.scale(1, 7.6 / hw, 1.5);
-      const collar = new THREE.Mesh(collarGeo, portalMat);
-      collar.position.copy(f.pos).addScaledVector(f.up, -0.05);
+      const hw = f.halfTotalWidth + 0.6;
+      const archH = 7.3;
+
+      // Single closed U-shaped arch portal polygon (no hole touching bottom edge -> guaranteed open bore!)
+      const shape = new THREE.Shape();
+      const outerW = hw + 3.4;
+      const outerH = archH + 2.8;
+      shape.moveTo(-outerW, -0.4);
+      shape.lineTo(-hw, -0.4);
+      for (let a = 18; a >= 0; a -= 1) {
+        const th = (a / 18) * Math.PI;
+        shape.lineTo(Math.cos(th) * hw, Math.sin(th) * archH + 0.05);
+      }
+      shape.lineTo(hw, -0.4);
+      shape.lineTo(outerW, -0.4);
+      shape.lineTo(outerW, outerH);
+      shape.lineTo(-outerW, outerH);
+      shape.closePath();
+
+      const wallGeo = new THREE.ExtrudeGeometry(shape, {
+        depth: 1.4,
+        bevelEnabled: true,
+        bevelThickness: 0.14,
+        bevelSize: 0.12,
+        bevelSegments: 2,
+      });
+      wallGeo.translate(0, 0, -0.7);
+      const wall = new THREE.Mesh(wallGeo, portalMat);
+      wall.position.copy(f.pos);
       const lookMat = new THREE.Matrix4().makeBasis(f.right, f.up, f.tangent.clone().negate());
-      collar.quaternion.setFromRotationMatrix(lookMat);
-      collar.castShadow = true;
-      collar.receiveShadow = true;
-      grp.add(collar);
+      wall.quaternion.setFromRotationMatrix(lookMat);
+      wall.castShadow = true;
+      wall.receiveShadow = true;
+      grp.add(wall);
+
+      // Flared concrete retaining wing walls guiding the road into/out of the bore
+      const wingGeo = new THREE.BoxGeometry(0.9, 5.2, 7.5);
+      for (const side of [-1, 1] as const) {
+        const wing = new THREE.Mesh(wingGeo, portalMat);
+        const dirSign = isEntrance ? -1 : 1;
+        wing.position
+          .copy(f.pos)
+          .addScaledVector(f.right, side * (hw + 2.2))
+          .addScaledVector(f.tangent, dirSign * 3.6)
+          .addScaledVector(f.up, 2.2);
+        wing.quaternion.copy(wall.quaternion);
+        wing.rotateY(side * dirSign * -0.28);
+        wing.castShadow = true;
+        wing.receiveShadow = true;
+        grp.add(wing);
+      }
+
+      // Lit portal brow marker bar (keeps night-dystopian tunnel entrances readable, never black blobs!)
+      const browGeo = new THREE.BoxGeometry(hw * 1.45, 0.28, 0.28);
+      const brow = new THREE.Mesh(browGeo, lightMat);
+      brow.position
+        .copy(f.pos)
+        .addScaledVector(f.up, archH + 0.85)
+        .addScaledVector(f.tangent, isEntrance ? -0.78 : 0.78);
+      brow.quaternion.copy(wall.quaternion);
+      grp.add(brow);
     };
 
-    if (start > 0) addPortalCollar(start);
-    if (end < frames.length - 1) addPortalCollar(end);
+    if (start > 0) addPortalHeadwall(start, true);
+    if (end < frames.length - 1) addPortalHeadwall(end, false);
 
     // Continuous warm ceiling light fixtures inside tunnel bore
     const lampGeo = new THREE.BoxGeometry(2.2, 0.16, 1.6);

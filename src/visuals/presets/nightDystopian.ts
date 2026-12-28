@@ -8,7 +8,9 @@ import * as THREE from 'three';
 import { createSoftParticleTexture, type RenderPipeline } from '../pipeline';
 import type { GraphicsConfig, Telemetry, TrackChunk } from '../types';
 import type { WorldVisualManager } from '../world';
-import { loadPBRTextureSet, loadPresetHDRI, loadPropModel } from '../world/assetLibrary';
+import { loadPBRTextureSet, loadPresetHDRI } from '../world/assetLibrary';
+import { createPlanarRoadReflector } from '../world/planarReflection';
+import { createPresetPropScatter } from '../world/propScatter';
 import type { ActivePresetRuntime, VisualPresetModule } from './types';
 
 function hash(n: number): number {
@@ -335,9 +337,12 @@ export const nightDystopianPreset: VisualPresetModule = {
       brutalistConcreteMat.roughnessMap = set.roughness;
       brutalistConcreteMat.needsUpdate = true;
     });
-    // Pre-warm real CC0 street lamp / concrete barrier models
-    void loadPropModel('concrete_road_barrier_02');
-    void loadPropModel('street_lamp_01');
+    // Place real CC0 Poly Haven glTF concrete_road_barrier_02 & street_lamp_01 props
+    const propScatter = createPresetPropScatter(scene, 'night-dystopian', world.getChunks());
+    const planarReflector = createPlanarRoadReflector(
+      pipeline.renderer.domElement.clientWidth || 1280,
+      pipeline.renderer.domElement.clientHeight || 720,
+    );
 
     const lampCyanMat = new THREE.MeshStandardMaterial({
       color: '#c8f8ff',
@@ -594,6 +599,7 @@ export const nightDystopianPreset: VisualPresetModule = {
       envMap,
       onChunksChanged(chunks: TrackChunk[]): void {
         syncDecorChunks(chunks);
+        propScatter.syncChunks(chunks);
       },
       update(
         playerPos: THREE.Vector3,
@@ -671,9 +677,30 @@ export const nightDystopianPreset: VisualPresetModule = {
         }
 
         pipeline.setSunAtmosphere(moonDir, camera, 0.0, 0.0, '#2de2ff', elapsedTime);
+
+        // Live masked half-res planar reflection capturing real gantries, signs, towers & lights
+        if (curConfig.enableDynamicReflections) {
+          planarReflector.setSize(
+            pipeline.renderer.domElement.clientWidth || 1280,
+            pipeline.renderer.domElement.clientHeight || 720,
+          );
+          // Temporarily disable planar sampling while rendering reflection itself
+          world.asphalt.setPlanarReflection(null, null, 0);
+          planarReflector.update(pipeline.renderer, scene, camera, playerPos.y + 0.02, null);
+          world.asphalt.setPlanarReflection(
+            planarReflector.texture,
+            planarReflector.textureMatrix,
+            0.72,
+          );
+        } else {
+          world.asphalt.setPlanarReflection(null, null, 0);
+        }
       },
       dispose(): void {
         disposed = true;
+        world.asphalt.setPlanarReflection(null, null, 0);
+        planarReflector.dispose();
+        propScatter.dispose();
         scene.remove(skyDome, hemiLight, rimLight, rimTarget, cyanPool, sodiumPool, magentaPool);
         scene.remove(decorRoot, rain.lines, ash.points);
 

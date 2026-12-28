@@ -1,34 +1,39 @@
 # Asset Credits (`public/assets/`)
 
-All downloaded assets in this folder are licensed under **CC0 1.0 Universal (Public Domain)** from [Poly Haven](https://polyhaven.com/).
+All downloaded third-party assets in this folder are licensed under **CC0 1.0 Universal (Public Domain)** from [Poly Haven](https://polyhaven.com/). Original hero vehicles and LOD vegetation models were authored in **Blender 5.3.0** directly for this project.
 
-## HDRIs (`public/assets/hdri/`)
-| File | Asset ID | Source | License |
+## Original Blender 5.3.0 Models (`public/assets/models/`)
+| File | Description | Size | License |
 |---|---|---|---|
-| `chill_morning.hdr` | `kloofendal_misty_morning` | https://polyhaven.com/a/kloofendal_misty_morning | CC0 |
-| `night_dystopian.hdr` | `blaubeuren_night` | https://polyhaven.com/a/blaubeuren_night | CC0 |
-| `japanese_spring.hdr` | `horn-koppe_spring` | https://polyhaven.com/a/horn-koppe_spring | CC0 |
+| `gt_coupe.glb` | Original sculpted GT fastback coupe (`Subsurf` + beveled trim, named `wheel_FL/FR/RL/RR`, `car_paint`, `car_glass`, `lights_brake`) | 304.2 KB | Original (Project) |
+| `sport_bike.glb` | Original sculpted sportbike (curved tank/nose/fairings/tail, named `front_fork` steering pivot, `wheel_F`, `wheel_R`, `lights_brake`) | 126.2 KB | Original (Project) |
+| `pine_lod.glb` | Original low-poly Japanese cedar/pine LOD (`188` tris) | 12.5 KB | Original (Project) |
 
-## PBR Photo-Scanned Textures (`public/assets/textures/`, 1K JPG: albedo, normal GL, roughness)
-| Folder | Asset ID | Source | License |
+## Downloaded CC0 HDRIs (`public/assets/hdri/`, 1K)
+| File | Asset ID | Author / Source | License |
 |---|---|---|---|
-| `asphalt_02/` | `asphalt_02` | https://polyhaven.com/a/asphalt_02 | CC0 |
-| `brushed_concrete/` | `brushed_concrete` | https://polyhaven.com/a/brushed_concrete | CC0 |
-| `cliff_side/` | `cliff_side` | https://polyhaven.com/a/cliff_side | CC0 |
-| `aerial_grass_rock/` | `aerial_grass_rock` | https://polyhaven.com/a/aerial_grass_rock | CC0 |
-| `bark_brown_02/` | `bark_brown_02` | https://polyhaven.com/a/bark_brown_02 | CC0 |
-| `concrete_moss/` | `concrete_moss` | https://polyhaven.com/a/concrete_moss | CC0 |
-| `metal_plate_02/` | `metal_plate_02` | https://polyhaven.com/a/metal_plate_02 | CC0 |
+| `chill_morning.hdr` | `kloofendal_misty_morning` | Poly Haven — https://polyhaven.com/a/kloofendal_misty_morning | CC0 |
+| `night_dystopian.hdr` | `blaubeuren_night` | Poly Haven — https://polyhaven.com/a/blaubeuren_night | CC0 |
+| `japanese_spring.hdr` | `horn-koppe_spring` | Poly Haven — https://polyhaven.com/a/horn-koppe_spring | CC0 |
 
-## 3D glTF Prop Models (`public/assets/models/`, 1K textures)
-| Folder | Asset ID | Source | License |
+## Downloaded CC0 PBR Photo-Scanned Textures (`public/assets/textures/`, 1K JPG: albedo, normal GL, roughness)
+| Folder | Asset ID | Author / Source | License |
 |---|---|---|---|
-| `shrub_02/` | `shrub_02` | https://polyhaven.com/a/shrub_02 | CC0 |
-| `concrete_road_barrier_02/` | `concrete_road_barrier_02` | https://polyhaven.com/a/concrete_road_barrier_02 | CC0 |
-| `street_lamp_01/` | `street_lamp_01` | https://polyhaven.com/a/street_lamp_01 | CC0 |
-| `wooden_lantern_01/` | `wooden_lantern_01` | https://polyhaven.com/a/wooden_lantern_01 | CC0 |
+| `asphalt_02/` | `asphalt_02` | Poly Haven — https://polyhaven.com/a/asphalt_02 | CC0 |
+| `brushed_concrete/` | `brushed_concrete` | Poly Haven — https://polyhaven.com/a/brushed_concrete | CC0 |
+| `cliff_side/` | `cliff_side` | Poly Haven — https://polyhaven.com/a/cliff_side | CC0 |
+| `aerial_grass_rock/` | `aerial_grass_rock` | Poly Haven — https://polyhaven.com/a/aerial_grass_rock | CC0 |
+| `bark_brown_02/` | `bark_brown_02` | Poly Haven — https://polyhaven.com/a/bark_brown_02 | CC0 |
+| `concrete_moss/` | `concrete_moss` | Poly Haven — https://polyhaven.com/a/concrete_moss | CC0 |
+| `metal_plate_02/` | `metal_plate_02` | Poly Haven — https://polyhaven.com/a/metal_plate_02 | CC0 |
 
-## Assets Skipped / Pending External Drop-In
-- **Large Poly Haven trees/rocks skipped due to browser bundle size** (no local Blender CLI or connected Blender MCP server was available to decimate/bake LODs): `pine_sapling_medium` (255 MB), `fir_tree_01` (465 MB), `island_tree_01` (63 MB), `coast_land_rocks_02` (38 MB).
-- **Photo-scanned Car & Sportbike `.glb` models**: Poly Haven does not host CC0 production cars or motorcycles (`covered_car` only). High-detail procedural GT coupe and sportbike rigs remain in `src/visuals/vehicles/` until external CC0/licensed `.glb` vehicles are dropped into `public/assets/models/` or Blender becomes available.
-- **Japanese Sakura tree `.glb`**: Not present in Poly Haven's CC0 catalog; `japanese-spring` uses multi-branch gnarled trunks with layered alpha-cutout blossom foliage cards and photo-scanned `bark_brown_02` PBR bark.
+## Downloaded CC0 3D glTF Prop Models (`public/assets/models/`, 1K textures, active via `propScatter.ts`)
+| Folder | Asset ID | Placed In | Author / Source | License |
+|---|---|---|---|---|
+| `shrub_02/` | `shrub_02` | `chill-morning`, `japanese-spring` embankments | Poly Haven — https://polyhaven.com/a/shrub_02 | CC0 |
+| `concrete_road_barrier_02/` | `concrete_road_barrier_02` | `night-dystopian` shoulders, `chill-morning` overpass | Poly Haven — https://polyhaven.com/a/concrete_road_barrier_02 | CC0 |
+| `street_lamp_01/` | `street_lamp_01` | `night-dystopian` elevated expressway | Poly Haven — https://polyhaven.com/a/street_lamp_01 | CC0 |
+| `wooden_lantern_01/` | `wooden_lantern_01` | `japanese-spring` scenic stone plinths | Poly Haven — https://polyhaven.com/a/wooden_lantern_01 | CC0 |
+
+## Assets Intentionally Excluded
+- Heavy Poly Haven foliage scans exceeding browser bundle budget (`pine_sapling_medium` 255 MB, `fir_tree_01` 465 MB, `island_tree_01` 63 MB, `coast_land_rocks_02` 38 MB) remain excluded in favor of fast alpha-cutout branch cards + `pine_lod.glb`.

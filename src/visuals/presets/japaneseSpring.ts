@@ -10,9 +10,67 @@ import * as THREE from 'three';
 import type { RenderPipeline } from '../pipeline';
 import type { GraphicsConfig, Telemetry, TrackChunk } from '../types';
 import type { WorldVisualManager } from '../world';
-import { loadPBRTextureSet, loadPresetHDRI, loadPropModel } from '../world/assetLibrary';
+import { loadPBRTextureSet, loadPresetHDRI } from '../world/assetLibrary';
+import { createPresetPropScatter } from '../world/propScatter';
 import { sampleContinuousTerrainY, sampleGlobalHintWeights } from '../world/terrainField';
 import type { ActivePresetRuntime, VisualPresetModule } from './types';
+
+function createJapaneseSpeedSignTexture(limit = '40'): THREE.CanvasTexture {
+  const size = 256;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d')!;
+  ctx.fillStyle = '#ffffff';
+  ctx.beginPath();
+  ctx.arc(size / 2, size / 2, size * 0.48, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.strokeStyle = '#d92626';
+  ctx.lineWidth = 26;
+  ctx.beginPath();
+  ctx.arc(size / 2, size / 2, size * 0.39, 0, Math.PI * 2);
+  ctx.stroke();
+  ctx.fillStyle = '#152a6b';
+  ctx.font = 'bold 112px -apple-system, Segoe UI, sans-serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(limit, size / 2, size / 2 + 6);
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+function createCurveWarningSignTexture(): THREE.CanvasTexture {
+  const size = 256;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d')!;
+  ctx.fillStyle = '#f5bf1a';
+  ctx.fillRect(0, 0, size, size);
+  ctx.strokeStyle = '#1e1c1a';
+  ctx.lineWidth = 14;
+  ctx.strokeRect(10, 10, size - 20, size - 20);
+  // Crisp S-curve black arrow silhouette
+  ctx.strokeStyle = '#181818';
+  ctx.lineWidth = 24;
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+  ctx.beginPath();
+  ctx.moveTo(size * 0.35, size * 0.8);
+  ctx.bezierCurveTo(size * 0.35, size * 0.55, size * 0.65, size * 0.52, size * 0.65, size * 0.25);
+  ctx.stroke();
+  ctx.fillStyle = '#181818';
+  ctx.beginPath();
+  ctx.moveTo(size * 0.65, size * 0.14);
+  ctx.lineTo(size * 0.82, size * 0.36);
+  ctx.lineTo(size * 0.48, size * 0.36);
+  ctx.closePath();
+  ctx.fill();
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
 
 function hash(n: number): number {
   const x = Math.sin(n * 127.1 + 311.7) * 43758.5453123;
@@ -481,6 +539,7 @@ export const japaneseSpringPreset: VisualPresetModule = {
     world.asphalt.setFog(fogHex, fogDensity, fogHeightBase, fogHeightFalloff);
     world.asphalt.setWetness(0.0);
     world.asphalt.setNightNeon(false);
+    world.asphalt.setPlanarReflection(null, null, 0);
     world.asphalt.setDapple(0.92, 0);
     world.asphalt.setMarkings('#f0f2f4', '#e3aa36', 0.96);
     world.asphalt.setDoubleCenterLine(false); // Authentic single dashed Japanese mountain-pass line
@@ -531,7 +590,48 @@ export const japaneseSpringPreset: VisualPresetModule = {
       mossyWallMat.roughnessMap = set.roughness;
       mossyWallMat.needsUpdate = true;
     });
-    void loadPropModel('wooden_lantern_01');
+    // Place real CC0 Poly Haven glTF shrub_02 & wooden_lantern_01 props
+    const propScatter = createPresetPropScatter(scene, 'japanese-spring', world.getChunks());
+
+    // Authentic Japanese roadside textures & materials (signs, utility poles, wires, gutters)
+    const speedSignTex = createJapaneseSpeedSignTexture('40');
+    const curveSignTex = createCurveWarningSignTexture();
+    const speedSignMat = new THREE.MeshStandardMaterial({ map: speedSignTex, roughness: 0.4, metalness: 0.1 });
+    const curveSignMat = new THREE.MeshStandardMaterial({ map: curveSignTex, roughness: 0.4, metalness: 0.1 });
+    const poleSteelMat = new THREE.MeshStandardMaterial({ color: '#707478', roughness: 0.72, metalness: 0.25 });
+    const wireMat = new THREE.LineBasicMaterial({ color: '#26282a', transparent: true, opacity: 0.72 });
+    const gutterMat = new THREE.MeshStandardMaterial({ color: '#5d605d', roughness: 0.92 });
+    const grateMat = new THREE.MeshStandardMaterial({ color: '#2b2e30', roughness: 0.65, metalness: 0.7 });
+
+    const utilityPoleGeo = new THREE.CylinderGeometry(0.14, 0.22, 9.6, 8);
+    const crossArmGeo = new THREE.BoxGeometry(2.1, 0.12, 0.12);
+    const signPoleGeo = new THREE.CylinderGeometry(0.045, 0.045, 3.0, 8);
+    const speedSignGeo = new THREE.CircleGeometry(0.46, 20);
+    const curveSignGeo = new THREE.PlaneGeometry(0.72, 0.72);
+    const gutterGeo = new THREE.BoxGeometry(0.55, 0.08, 10.2);
+    const grateGeo = new THREE.BoxGeometry(0.48, 0.09, 0.85);
+
+    // Distant misty layered mountain ridge ring for genuine aerial perspective depth
+    const ridgeRingGeo = new THREE.CylinderGeometry(480, 520, 120, 40, 1, true);
+    const rPos = ridgeRingGeo.getAttribute('position');
+    for (let i = 0; i < rPos.count; i += 1) {
+      if (rPos.getY(i) > 0) {
+        const ang = Math.atan2(rPos.getZ(i), rPos.getX(i));
+        const peak = Math.sin(ang * 5.0) * 32 + Math.cos(ang * 11.0 + 0.8) * 18 + Math.sin(ang * 19.0) * 9;
+        rPos.setY(i, 42 + peak);
+      }
+    }
+    ridgeRingGeo.computeVertexNormals();
+    const ridgeMat = new THREE.MeshBasicMaterial({
+      color: '#cfd6de',
+      side: THREE.BackSide,
+      transparent: true,
+      opacity: 0.58,
+      depthWrite: false,
+      fog: false,
+    });
+    const ridgeRing = new THREE.Mesh(ridgeRingGeo, ridgeMat);
+    scene.add(ridgeRing);
 
     const lanternBaseGeo = new THREE.BoxGeometry(0.5, 1.35, 0.5);
     const lanternCapGeo = new THREE.ConeGeometry(0.48, 0.36, 4);
@@ -605,7 +705,7 @@ export const japaneseSpringPreset: VisualPresetModule = {
         const basisQuat = new THREE.Quaternion().setFromRotationMatrix(basisMat);
         const halfTotal = pt.roadWidth * 0.5 + pt.shoulderWidth;
 
-        // Concrete mossy retaining walls hugging left mountain cut-slope
+        // Concrete mossy retaining walls + roadside drainage gutter & grates along cut-slope
         if (weights.coastal_cliff > 0.35 && i % 1 === 0) {
           const wall = new THREE.Mesh(retainingWallGeo, mossyWallMat);
           const wx = pos.x - flatRight.x * (halfTotal + 0.6);
@@ -614,6 +714,83 @@ export const japaneseSpringPreset: VisualPresetModule = {
           wall.quaternion.copy(basisQuat);
           wall.receiveShadow = true;
           grp.add(wall);
+        }
+
+        // Roadside drainage gutter channel + storm grate slot
+        const gutter = new THREE.Mesh(gutterGeo, gutterMat);
+        gutter.position
+          .copy(pos)
+          .addScaledVector(right, -(halfTotal - 0.12))
+          .addScaledVector(up, 0.02);
+        gutter.quaternion.copy(basisQuat);
+        grp.add(gutter);
+
+        if (i % 4 === 0) {
+          const grate = new THREE.Mesh(grateGeo, grateMat);
+          grate.position
+            .copy(pos)
+            .addScaledVector(right, -(halfTotal - 0.12))
+            .addScaledVector(up, 0.028);
+          grate.quaternion.copy(basisQuat);
+          grp.add(grate);
+        }
+
+        // Authentic Japanese utility poles with crossarms + sagging catenary power wires
+        if (i === 0 || i === Math.floor(pts.length * 0.5)) {
+          const px = pos.x + flatRight.x * (halfTotal + 1.25);
+          const pz = pos.z + flatRight.z * (halfTotal + 1.25);
+          const pole = new THREE.Mesh(utilityPoleGeo, poleSteelMat);
+          pole.position.set(px, pos.y + 4.6, pz);
+          pole.castShadow = true;
+          grp.add(pole);
+
+          const arm = new THREE.Mesh(crossArmGeo, poleSteelMat);
+          arm.position.set(px, pos.y + 8.9, pz);
+          arm.quaternion.copy(basisQuat);
+          grp.add(arm);
+
+          // Span sagging power wire to the next pole in chunk if present
+          const nextIdx = i === 0 ? Math.floor(pts.length * 0.5) : pts.length - 1;
+          if (nextIdx > i) {
+            const np = pts[nextIdx];
+            const nTang = new THREE.Vector3(np.tangent.x, np.tangent.y, np.tangent.z).normalize();
+            const nRight = new THREE.Vector3().crossVectors(nTang, upWorld).normalize();
+            const start = new THREE.Vector3(px, pos.y + 8.85, pz);
+            const end = new THREE.Vector3(
+              np.pos.x + nRight.x * (np.roadWidth * 0.5 + np.shoulderWidth + 1.25),
+              np.pos.y + 8.85,
+              np.pos.z + nRight.z * (np.roadWidth * 0.5 + np.shoulderWidth + 1.25),
+            );
+            const mid = start.clone().lerp(end, 0.5);
+            mid.y -= 1.05; // authentic catenary sag
+            const curve = new THREE.QuadraticBezierCurve3(start, mid, end);
+            const wireGeo = new THREE.BufferGeometry().setFromPoints(curve.getPoints(10));
+            grp.add(new THREE.Line(wireGeo, wireMat));
+          }
+        }
+
+        // Authentic Japanese road signs (40 km/h speed limit & yellow curve warning diamond)
+        if (i === 2) {
+          const sx = pos.x - right.x * (halfTotal + 0.5);
+          const sz = pos.z - right.z * (halfTotal + 0.5);
+          const sPole = new THREE.Mesh(signPoleGeo, poleSteelMat);
+          sPole.position.set(sx, pos.y + 1.5, sz);
+          grp.add(sPole);
+          const disc = new THREE.Mesh(speedSignGeo, speedSignMat);
+          disc.position.set(sx, pos.y + 2.85, sz + 0.08);
+          disc.quaternion.copy(basisQuat);
+          grp.add(disc);
+        } else if (i === 6) {
+          const cx = pos.x + right.x * (halfTotal + 0.5);
+          const cz = pos.z + right.z * (halfTotal + 0.5);
+          const cPole = new THREE.Mesh(signPoleGeo, poleSteelMat);
+          cPole.position.set(cx, pos.y + 1.5, cz);
+          grp.add(cPole);
+          const diamond = new THREE.Mesh(curveSignGeo, curveSignMat);
+          diamond.position.set(cx, pos.y + 2.85, cz + 0.08);
+          diamond.quaternion.copy(basisQuat);
+          diamond.rotateZ(Math.PI * 0.25);
+          grp.add(diamond);
         }
 
         // Authentic Japanese roadside reflector delineator posts
@@ -787,6 +964,7 @@ export const japaneseSpringPreset: VisualPresetModule = {
       envMap,
       onChunksChanged(chunks: TrackChunk[], curConfig: GraphicsConfig): void {
         syncDecorChunks(chunks, curConfig);
+        propScatter.syncChunks(chunks);
       },
       update(
         playerPos: THREE.Vector3,
@@ -799,6 +977,7 @@ export const japaneseSpringPreset: VisualPresetModule = {
         lastTime = elapsedTime;
 
         skyDome.position.set(playerPos.x, 0, playerPos.z);
+        ridgeRing.position.set(playerPos.x, playerPos.y - 16, playerPos.z);
         sunTarget.position.set(playerPos.x, playerPos.y, playerPos.z - 12);
         sunLight.position.set(
           playerPos.x + sunDir.x * 65,
@@ -857,7 +1036,26 @@ export const japaneseSpringPreset: VisualPresetModule = {
       },
       dispose(): void {
         disposed = true;
-        scene.remove(skyDome, hemiLight, sunLight, sunTarget, decorRoot, petals.points);
+        propScatter.dispose();
+        scene.remove(skyDome, ridgeRing, hemiLight, sunLight, sunTarget, decorRoot, petals.points);
+
+        speedSignTex.dispose();
+        curveSignTex.dispose();
+        speedSignMat.dispose();
+        curveSignMat.dispose();
+        poleSteelMat.dispose();
+        wireMat.dispose();
+        gutterMat.dispose();
+        grateMat.dispose();
+        utilityPoleGeo.dispose();
+        crossArmGeo.dispose();
+        signPoleGeo.dispose();
+        speedSignGeo.dispose();
+        curveSignGeo.dispose();
+        gutterGeo.dispose();
+        grateGeo.dispose();
+        ridgeRingGeo.dispose();
+        ridgeMat.dispose();
 
         skyGeo.dispose();
         skyMat.dispose();
