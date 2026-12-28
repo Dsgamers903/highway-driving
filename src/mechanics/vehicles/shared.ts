@@ -80,14 +80,18 @@ export function stepDynamics(
   } else if (throttle > 0) {
     acceleration = state.speed < -0.15 ? config.brakeDeceleration * throttle
       : config.acceleration * throttle * (1 - 0.55 * speedRatio) *
-        (0.85 + 0.15 * gearTorque) * (input.boost ? 1.16 : 1);
+        (0.85 + 0.15 * gearTorque) * Math.sqrt(grip) *
+        (input.boost ? 1 + 0.22 * (1 - speedRatio * 0.7) : 1);
   } else {
-    const drag = (config.coastDrag + Math.abs(state.speed) * 0.05) * resistance;
+    const engineBraking = Math.abs(state.speed) > 1 ? 0.7 * state.rpm / Math.max(1, state.gear * 0.45) : 0;
+    const drag = (config.coastDrag + Math.abs(state.speed) * 0.05 + engineBraking) * resistance;
     acceleration = -Math.sign(state.speed) * Math.min(drag, Math.abs(state.speed) / dt);
   }
   // Gravity along the road tangent gives hills a consistent effect.
   acceleration -= G * location.point.tangent.y;
   let nextSpeed = state.speed + acceleration * dt;
+  // Rolling resistance holds a stationary vehicle on ordinary highway grades.
+  if (!throttle && !brake && Math.abs(state.speed) < 0.15) nextSpeed = 0;
   if (input.handbrake && Math.sign(nextSpeed) !== Math.sign(state.speed)) nextSpeed = 0;
   if (brake > 0 && state.speed > 0.15) nextSpeed = Math.max(0, nextSpeed);
   if (throttle > 0 && state.speed < -0.15) nextSpeed = Math.min(0, nextSpeed);
@@ -95,7 +99,15 @@ export function stepDynamics(
   state.longitudinalG = clamp((state.speed - oldSpeed) / dt / G, -3, 3);
 
   const sensitivity = 1 / (1 + (Math.abs(state.speed) / 12) ** 2);
-  const targetSteer = steer * config.maxSteerAngle * sensitivity;
+  const commandedSteer = steer * config.maxSteerAngle * sensitivity;
+  const intendedLateralG = state.speed ** 2 * Math.tan(commandedSteer) / config.wheelbase / G;
+  const intendedLean = clamp(Math.atan(intendedLateralG), -Math.PI / 4, Math.PI / 4);
+  // Briefly steer against the requested lean while a moving bike rolls into a turn.
+  const leanError = clamp(Math.abs(intendedLean - state.leanAngle) /
+    Math.max(0.01, Math.abs(intendedLean)), 0, 1);
+  const counterSteer = tuning.bike
+    ? commandedSteer * 1.35 * leanError * clamp((Math.abs(state.speed) - 5) / 12, 0, 1) : 0;
+  const targetSteer = commandedSteer - counterSteer;
   state.steerAngle = approach(state.steerAngle, targetSteer, config.steerSpeed * 2.4, dt);
   const requestedYaw = state.speed / config.wheelbase * Math.tan(state.steerAngle);
   const maxLateral = tuning.grip * grip * G * (input.handbrake ? tuning.handbrakeGrip : 1);
@@ -117,7 +129,7 @@ export function stepDynamics(
   state.wheelSpin += state.speed / (tuning.bike ? 0.33 : 0.36) * dt;
   const leanLimit = tuning.bike ? Math.PI / 4 : config.maxLeanAngle;
   const leanTarget = tuning.bike
-    ? clamp(Math.atan(state.lateralG), -leanLimit, leanLimit)
+    ? clamp(intendedLean * 0.85 + Math.atan(state.lateralG) * 0.15, -leanLimit, leanLimit)
     : clamp(state.lateralG * leanLimit, -leanLimit, leanLimit);
   state.leanAngle = approach(state.leanAngle, leanTarget, tuning.bike ? 9 : 7, dt);
   const pitchTarget = clamp(state.longitudinalG * (tuning.bike ? 0.035 : 0.022), -0.065, tuning.bike ? 0.07 : 0.045);
