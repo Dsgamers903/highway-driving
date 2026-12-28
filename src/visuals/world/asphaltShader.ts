@@ -96,6 +96,9 @@ export interface AsphaltMaterialController {
   setSun(dir: THREE.Vector3, colorHex: string, hemiSkyHex: string, hemiGroundHex: string): void;
   setFog(colorHex: string, density: number, heightBase: number, heightFalloff: number): void;
   setWetness(wetness: number): void;
+  setNightNeon(enabled: boolean, cyanHex?: string, magentaHex?: string, sodiumHex?: string): void;
+  setDapple(strength: number, elapsedTime?: number): void;
+  setMarkings(whiteHex: string, yellowHex: string, baseDarkScale?: number): void;
   dispose(): void;
 }
 
@@ -114,6 +117,15 @@ export function createAsphaltPOMMaterial(): AsphaltMaterialController {
     uFogHeightBase: { value: 8.0 },
     uFogHeightFalloff: { value: 0.045 },
     uWetness: { value: 0.0 },
+    uNightNeon: { value: 0.0 },
+    uNeonCyan: { value: new THREE.Color('#2de2ff') },
+    uNeonMagenta: { value: new THREE.Color('#ff2e97') },
+    uNeonSodium: { value: new THREE.Color('#ff9a2e') },
+    uDappleStrength: { value: 0.0 },
+    uTime: { value: 0.0 },
+    uWhiteMarking: { value: new THREE.Color('#d2d6da') },
+    uYellowMarking: { value: new THREE.Color('#d99e28') },
+    uBaseDarkScale: { value: 1.0 },
     uShoulderRatio: { value: 0.14 }, // fraction of total width per side
     uPomScale: { value: 0.018 },
   };
@@ -148,6 +160,15 @@ export function createAsphaltPOMMaterial(): AsphaltMaterialController {
       uniform float uFogHeightBase;
       uniform float uFogHeightFalloff;
       uniform float uWetness;
+      uniform float uNightNeon;
+      uniform vec3 uNeonCyan;
+      uniform vec3 uNeonMagenta;
+      uniform vec3 uNeonSodium;
+      uniform float uDappleStrength;
+      uniform float uTime;
+      uniform vec3 uWhiteMarking;
+      uniform vec3 uYellowMarking;
+      uniform float uBaseDarkScale;
       uniform float uShoulderRatio;
       uniform float uPomScale;
 
@@ -205,7 +226,7 @@ export function createAsphaltPOMMaterial(): AsphaltMaterialController {
 
         // Base charcoal sun-warmed coastal asphalt tone
         float grain = texture2D(uAlbedoNoise, detailUv).r;
-        vec3 baseColor = mix(vec3(0.095, 0.10, 0.112), vec3(0.165, 0.17, 0.18), grain);
+        vec3 baseColor = mix(vec3(0.095, 0.10, 0.112), vec3(0.165, 0.17, 0.18), grain) * uBaseDarkScale;
 
         // Slightly warmer weathered dust along outer shoulders
         float edgeDist = min(vUv.x, 1.0 - vUv.x);
@@ -238,19 +259,32 @@ export function createAsphaltPOMMaterial(): AsphaltMaterialController {
 
         // Subtle asphalt grain wears slightly through paint
         float paintWear = mix(0.84, 1.0, grain);
-        baseColor = mix(baseColor, vec3(0.82, 0.84, 0.86) * paintWear, whiteMask * 0.92);
-        baseColor = mix(baseColor, vec3(0.85, 0.62, 0.16) * paintWear, yellowMask * 0.92);
+        baseColor = mix(baseColor, uWhiteMarking * paintWear, whiteMask * 0.92);
+        baseColor = mix(baseColor, uYellowMarking * paintWear, yellowMask * 0.92);
 
         // Subtle rumble grooves just outside solid white edge lines
         float rumbleBand = step(abs(roadU + 0.032), 0.018) + step(abs(roadU - 1.032), 0.018);
         float rumbleWave = step(0.5, fract(vUv.y * 28.0));
         baseColor *= mix(1.0, 0.72, clamp(rumbleBand * rumbleWave, 0.0, 1.0));
 
-        // Optional wet puddle sheen (0 in Chill Morning; drives reflections in Night Dystopian)
-        float puddle = smoothstep(0.46, 0.72, texture2D(uAlbedoNoise, vUv * vec2(1.4, 0.8)).r) * uWetness;
-        float roughness = mix(0.78 - wear * 0.22, 0.08, puddle);
-        worldN = normalize(mix(worldN, N, puddle * 0.85));
-        baseColor *= mix(1.0, 0.62, puddle);
+        // Optional wet puddle sheen (0 in Chill Morning; drives crisp reflections in Night Dystopian)
+        float puddleNoise = texture2D(uAlbedoNoise, vUv * vec2(1.5, 0.95)).r;
+        float puddleDetail = texture2D(uAlbedoNoise, vUv * vec2(3.8, 2.2) + 0.31).r;
+        float puddle = smoothstep(0.41, 0.66, puddleNoise * 0.72 + puddleDetail * 0.28) * uWetness;
+        float damp = uWetness * 0.55;
+        float roughness = mix(0.78 - wear * 0.22 - damp * 0.28, 0.055, puddle);
+        worldN = normalize(mix(worldN, N, clamp(puddle * 0.92 + damp * 0.25, 0.0, 0.95)));
+        baseColor *= mix(1.0, 0.52, max(puddle, damp * 0.6));
+
+        // Subtle dappled canopy sunlight across winding mountain roads (Japanese Spring)
+        float sunDapple = 1.0;
+        if (uDappleStrength > 0.001) {
+          float canopyA = sin(vWorldPos.z * 0.24 + vWorldPos.x * 0.19 + uTime * 0.65);
+          float canopyB = cos(vWorldPos.z * 0.11 - vWorldPos.x * 0.27 - uTime * 0.4);
+          float edgeShadow = smoothstep(0.08, 0.42, min(roadU, 1.0 - roadU));
+          float dap = smoothstep(-0.25, 0.55, canopyA * 0.6 + canopyB * 0.4);
+          sunDapple = mix(1.0, mix(0.62, 1.18, dap) * mix(0.76, 1.0, edgeShadow), uDappleStrength);
+        }
 
         // Physically inspired lighting (Lambert + hemisphere + GGX-like specular + Fresnel)
         float NdotL = max(dot(worldN, L), 0.0);
@@ -258,16 +292,42 @@ export function createAsphaltPOMMaterial(): AsphaltMaterialController {
         float NdotH = max(dot(worldN, H), 0.0);
         float NdotV = max(dot(worldN, V), 0.001);
 
-        float specPow = mix(12.0, 160.0, 1.0 - roughness);
-        float specStrength = mix(0.08, 1.15, 1.0 - roughness);
+        float specPow = mix(12.0, 210.0, 1.0 - roughness);
+        float specStrength = mix(0.08, 1.35, 1.0 - roughness);
         float fresnel = pow(1.0 - NdotV, 4.0);
         float spec = pow(NdotH, specPow) * specStrength * (0.25 + fresnel * 0.75);
 
         vec3 hemi = mix(uHemiGround, uHemiSky, worldN.y * 0.5 + 0.5) * 0.52;
-        vec3 lit = baseColor * (hemi + uSunColor * NdotL * 1.15) + uSunColor * spec;
+        vec3 lit = baseColor * (hemi + uSunColor * NdotL * 1.15 * sunDapple) + uSunColor * spec * sunDapple;
 
-        // Subtle warm sky sheen grazing across distant asphalt
-        lit += uHemiSky * fresnel * mix(0.06, 0.28, puddle);
+        // Wet Tokyo Shuto Expressway neon overhead specular reflection streaks in puddles
+        if (uNightNeon > 0.001) {
+          float bandZ = fract(vWorldPos.z * 0.018);
+          float poolSodium = exp(-pow((bandZ - 0.18) * 7.2, 2.0));
+          float poolCyan = exp(-pow((bandZ - 0.52) * 6.8, 2.0));
+          float poolMagenta = exp(-pow((bandZ - 0.84) * 6.8, 2.0));
+
+          float leftSide = 1.0 - smoothstep(0.05, 0.45, roadU);
+          float rightSide = smoothstep(0.55, 0.95, roadU);
+          float centerMask = clamp(1.0 - abs(roadU - 0.5) * 2.1, 0.1, 1.0);
+
+          vec3 neonPool =
+            uNeonSodium * (poolSodium * 0.85 + 0.04) * (0.28 + 0.72 * rightSide) +
+            uNeonCyan * (poolCyan * 0.95 + 0.05) * (0.3 + 0.7 * leftSide) +
+            uNeonMagenta * (poolMagenta * 0.8 + 0.03) * (0.22 + 0.78 * centerMask);
+
+          // Crisp dark wet asphalt mirror effect: bright primarily inside puddles & grazing view
+          float puddleMask = smoothstep(0.18, 0.85, puddle);
+          float mirrorFactor = (0.04 + puddleMask * 0.62) * (0.28 + fresnel * 1.45);
+          float organicBreakup = 0.75 + 0.25 * puddleDetail;
+          lit += neonPool * mirrorFactor * organicBreakup * uNightNeon * 0.52;
+
+          // Subtle self-glowing lane lines catching wet headlights/gantries
+          lit += (uWhiteMarking * whiteMask * 0.46 + uYellowMarking * yellowMask * 0.42) * uNightNeon;
+        }
+
+        // Subtle cool night sky sheen grazing across distant asphalt
+        lit += uHemiSky * fresnel * mix(0.06, 0.22, puddle);
 
         // Exponential distance + valley height fog
         float dist = length(cameraPosition - vWorldPos);
@@ -298,6 +358,25 @@ export function createAsphaltPOMMaterial(): AsphaltMaterialController {
     },
     setWetness(wetness): void {
       uniforms.uWetness.value = THREE.MathUtils.clamp(wetness, 0, 1);
+    },
+    setNightNeon(enabled, cyanHex, magentaHex, sodiumHex): void {
+      uniforms.uNightNeon.value = enabled ? 1.0 : 0.0;
+      if (cyanHex) uniforms.uNeonCyan.value.set(cyanHex);
+      if (magentaHex) uniforms.uNeonMagenta.value.set(magentaHex);
+      if (sodiumHex) uniforms.uNeonSodium.value.set(sodiumHex);
+    },
+    setDapple(strength, elapsedTime): void {
+      uniforms.uDappleStrength.value = THREE.MathUtils.clamp(strength, 0, 1);
+      if (typeof elapsedTime === 'number') {
+        uniforms.uTime.value = elapsedTime;
+      }
+    },
+    setMarkings(whiteHex, yellowHex, baseDarkScale): void {
+      uniforms.uWhiteMarking.value.set(whiteHex);
+      uniforms.uYellowMarking.value.set(yellowHex);
+      if (typeof baseDarkScale === 'number') {
+        uniforms.uBaseDarkScale.value = baseDarkScale;
+      }
     },
     dispose(): void {
       heightMap.dispose();

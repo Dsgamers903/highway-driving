@@ -1,16 +1,18 @@
 import type * as THREE from 'three';
 import type { RenderPipeline } from '../pipeline';
-import type { GraphicsConfig, PresetId } from '../types';
+import type { GraphicsConfig, PresetId, Telemetry, TrackChunk } from '../types';
 import type { WorldVisualManager } from '../world';
 
 export interface ActivePresetRuntime {
   readonly id: PresetId;
   readonly envMap: THREE.Texture | null;
+  onChunksChanged?(chunks: TrackChunk[], config: GraphicsConfig): void;
   update(
     playerPos: THREE.Vector3,
     camera: THREE.PerspectiveCamera,
     elapsedTime: number,
     config: GraphicsConfig,
+    telemetry?: Telemetry,
   ): void;
   dispose(): void;
 }

@@ -152,6 +152,9 @@ export const chillMorningPreset: VisualPresetModule = {
     world.asphalt.setSun(sunDir, sunHex, hemiSkyHex, hemiGroundHex);
     world.asphalt.setFog(fogHex, fogDensity, fogHeightBase, fogHeightFalloff);
     world.asphalt.setWetness(0.0);
+    world.asphalt.setNightNeon(false);
+    world.asphalt.setDapple(0.0);
+    world.asphalt.setMarkings('#d2d6da', '#d99e28', 1.0);
 
     world.terrain.setSun(sunDir, sunHex, hemiSkyHex, hemiGroundHex);
     world.terrain.setFog(fogHex, fogDensity, fogHeightBase, fogHeightFalloff);
@@ -161,6 +164,8 @@ export const chillMorningPreset: VisualPresetModule = {
     world.foliage.setFog(fogHex, fogDensity, fogHeightBase, fogHeightFalloff);
     world.foliage.setColors('#244729', '#618b46', '#c6df6b');
 
+    world.setFoliageVisible(true);
+    world.setStructureStyle('#c4ccd4', 0.58, '#8f8b83', '#fff4d4', '#ffd285', 1.6);
     world.setOceanVisible(true, '#2f6a94');
 
     // 4. Subtle drifting morning sunlight dust motes (soft depth-faded particles)
