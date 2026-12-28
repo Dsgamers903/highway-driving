@@ -1,37 +1,92 @@
-// Entry point bridge between Mechanics (src/mechanics/index.js) and
-// Visuals (src/visuals/index.js), coupled through the read-only contract
+// Runtime bridge between Mechanics (src/mechanics/index.ts) and
+// Visuals (src/visuals/index.ts), coupled through the read-only contract
 // in src/shared/contracts.js.
 //
-// Expected Mechanics interface (src/mechanics/index.js):
-//   import { init, step, getTelemetry, getActiveTrackChunks, setVehicleType } from './mechanics/index.js';
-//   const mechanics = init();
-//   mechanics.step(dt);            // fixed-timestep physics step
-//   const telemetry = mechanics.getTelemetry(); // exact contracts.js shape
-//   const chunks = mechanics.getActiveTrackChunks(); // TrackChunk[]
-//   mechanics.setVehicleType('car' | 'bike');
-//
-// Expected Visuals interface (src/visuals/index.js):
-//   import { init, render, setPreset, updateGraphicsConfig, syncTrackChunks } from './visuals/index.js';
-//   const visuals = init(containerElement, initialTrackChunks);
-//   render(visuals, telemetry, dt);
-//
-// Wiring note: index.html currently loads /src/main.ts (the existing prototype).
-// To activate this bridge, change the script src to "/src/main.js" and ensure
-// index.html contains a full-screen <div id="app"></div> for Visuals to mount into.
+// Mechanics owns all simulation state; Visuals only consumes telemetry and
+// TrackChunk data. Road-bank roll is layered onto the telemetry quaternion
+// here because mechanics' rotation is yaw+pitch and road bank comes from the
+// same deterministic track spline that builds the visual road surface.
 
-import { createEmptyTelemetry } from './shared/contracts.js';
-import { init, step, getTelemetry } from './mechanics/index.js';
-import { init as initVisuals, render } from './visuals/index.js';
+import './style.css';
+import {
+  init as initMechanics,
+  step,
+  getTelemetry,
+  getActiveTrackChunks,
+  setVehicleType,
+  dispose as disposeMechanics,
+} from './mechanics/index';
+import {
+  init as initVisuals,
+  render,
+  syncTrackChunks,
+  dispose as disposeVisuals,
+} from './visuals/index';
+import { sampleTrack } from './mechanics/trackGenerator';
 
 const app = document.getElementById('app');
 if (!app) {
   throw new Error('Missing #app element in index.html — add <div id="app"></div> to activate the bridge.');
 }
 
-const mechanics = init();
-const visuals = initVisuals(app, []);
+const speedEl = document.getElementById('speed-value');
+const distanceEl = document.getElementById('distance-value');
+const btnCar = document.getElementById('btn-car');
+const btnBike = document.getElementById('btn-bike');
 
+const mechanics = initMechanics();
+const initialChunks = getActiveTrackChunks();
+const visuals = initVisuals(app, initialChunks);
+
+let lastChunkKey = initialChunks.map((chunk) => chunk.id).join(',');
+let lastVehicle = '';
+let distanceMeters = 0;
 let lastTime = performance.now();
+
+function updateVehicleButtons(vehicleType) {
+  if (vehicleType === lastVehicle) return;
+  lastVehicle = vehicleType;
+  btnCar?.classList.toggle('active', vehicleType === 'car');
+  btnBike?.classList.toggle('active', vehicleType === 'bike');
+}
+
+function switchVehicle(vehicleType) {
+  setVehicleType(vehicleType);
+  updateVehicleButtons(vehicleType);
+}
+
+btnCar?.addEventListener('click', () => {
+  switchVehicle('car');
+  btnCar.blur();
+});
+btnBike?.addEventListener('click', () => {
+  switchVehicle('bike');
+  btnBike.blur();
+});
+
+window.addEventListener('keydown', (event) => {
+  if (event.repeat) return;
+  if (event.code === 'Digit1' || event.code === 'Numpad1') switchVehicle('car');
+  if (event.code === 'Digit2' || event.code === 'Numpad2') switchVehicle('bike');
+});
+
+/** Roll the vehicle around its local forward axis to match road bank. */
+function applyRoadBank(telemetry) {
+  const bank = sampleTrack(-telemetry.position.z).bankAngle;
+  if (Math.abs(bank) < 1e-4) return telemetry;
+  const c = Math.cos(bank / 2);
+  const s = -Math.sin(bank / 2);
+  const q = telemetry.rotation;
+  return {
+    ...telemetry,
+    rotation: {
+      x: q.x * c + q.y * s,
+      y: q.y * c - q.x * s,
+      z: q.w * s + q.z * c,
+      w: q.w * c - q.z * s,
+    },
+  };
+}
 
 function animate(now) {
   requestAnimationFrame(animate);
@@ -40,10 +95,30 @@ function animate(now) {
   const dt = Math.min(0.05, Math.max(0.001, (now - lastTime) / 1000));
   lastTime = now;
 
-  // Mechanics owns all simulation state; Visuals only reads telemetry
   step(dt);
   const telemetry = getTelemetry();
-  render(visuals, telemetry, dt);
+
+  const chunks = getActiveTrackChunks();
+  const chunkKey = chunks.map((chunk) => chunk.id).join(',');
+  if (chunkKey !== lastChunkKey) {
+    lastChunkKey = chunkKey;
+    syncTrackChunks(visuals, chunks);
+  }
+
+  updateVehicleButtons(telemetry.vehicleType);
+  distanceMeters += (telemetry.speedKmh / 3.6) * dt;
+  if (speedEl) speedEl.textContent = String(Math.round(telemetry.speedKmh));
+  if (distanceEl) distanceEl.textContent = `${(distanceMeters / 1000).toFixed(2)} km`;
+
+  render(visuals, applyRoadBank(telemetry), dt);
 }
 
-requestAnimationFrame(animate);
+requestAnimationFrame((now) => {
+  lastTime = now;
+  animate(now);
+});
+
+window.addEventListener('beforeunload', () => {
+  disposeVisuals(visuals);
+  disposeMechanics();
+});
