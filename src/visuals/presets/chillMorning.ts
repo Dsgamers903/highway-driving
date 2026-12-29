@@ -134,10 +134,10 @@ export const chillMorningPreset: VisualPresetModule = {
       });
     }
 
-    // Harmonize scene fog with golden coastal horizon haze
+    // Harmonize scene fog with golden coastal horizon haze (enhanced aerial depth, V8)
     const fogHex = '#e6e4d9';
     scene.background = new THREE.Color(fogHex);
-    scene.fog = new THREE.FogExp2(fogHex, 0.0021);
+    scene.fog = new THREE.FogExp2(fogHex, 0.0028);
 
     // Generate fallback PMREM immediately, then swap to real CC0 Poly Haven morning HDRI when loaded
     let envMap: THREE.Texture | null = baseSkyDome ? pipeline.generateEnvFromSky(baseSkyDome) : null;
@@ -153,9 +153,9 @@ export const chillMorningPreset: VisualPresetModule = {
     const sunHex = '#ffdfb0';
     const hemiSkyHex = '#a8cef0';
     const hemiGroundHex = '#8d8c6a';
-    const fogDensity = 0.00215;
-    const fogHeightBase = 10.0;
-    const fogHeightFalloff = 0.042;
+    const fogDensity = 0.0028;
+    const fogHeightBase = 11.0;
+    const fogHeightFalloff = 0.038;
 
     world.asphalt.setSun(sunDir, sunHex, hemiSkyHex, hemiGroundHex);
     world.asphalt.setFog(fogHex, fogDensity, fogHeightBase, fogHeightFalloff);
@@ -172,7 +172,7 @@ export const chillMorningPreset: VisualPresetModule = {
 
     world.foliage.setSun(sunDir, sunHex, hemiSkyHex);
     world.foliage.setFog(fogHex, fogDensity, fogHeightBase, fogHeightFalloff);
-    world.foliage.setColors('#44643b', '#87ad5f', '#c6df6b');
+    world.foliage.setColors('#2f4a2b', '#567841', '#95b254');
 
     world.setFoliageVisible(true);
     world.setStructureStyle('#c4ccd4', 0.58, '#a6a097', '#fff4d4', '#ffd285', 1.6);

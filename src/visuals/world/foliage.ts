@@ -69,12 +69,13 @@ function createPineBoughCardTexture(size = 256): THREE.CanvasTexture {
 }
 
 function createCrossedBoughTreeGeometry(): THREE.BufferGeometry {
-  // Build crossed radial alpha-card foliage tiers (12 angled bough cards per tree)
+  // Build crossed radial alpha-card foliage tiers (16 angled bough cards across 4 tiers for fuller crowns)
   const cards: Array<{ y: number; w: number; h: number; yaw: number; tilt: number }> = [];
   const tiers = [
-    { y: 2.8, w: 4.8, h: 3.1, count: 4, tilt: 0.48 },
-    { y: 4.6, w: 3.9, h: 2.8, count: 4, tilt: 0.42 },
-    { y: 6.2, w: 2.8, h: 2.4, count: 4, tilt: 0.34 },
+    { y: 2.5, w: 5.0, h: 3.1, count: 4, tilt: 0.5 },
+    { y: 4.0, w: 4.3, h: 2.9, count: 4, tilt: 0.44 },
+    { y: 5.4, w: 3.4, h: 2.6, count: 4, tilt: 0.38 },
+    { y: 6.7, w: 2.4, h: 2.1, count: 4, tilt: 0.3 },
   ];
 
   for (let ti = 0; ti < tiers.length; ti += 1) {
@@ -185,7 +186,7 @@ function createCrossedShrubGeometry(): THREE.BufferGeometry {
 export interface FoliageController {
   readonly canopyMaterial: THREE.ShaderMaterial;
   readonly trunkMaterial: THREE.MeshStandardMaterial;
-  readonly lodMaterial: THREE.MeshStandardMaterial;
+  readonly lodMaterial: THREE.ShaderMaterial;
   readonly treeCanopyGeo: THREE.BufferGeometry;
   readonly treeTrunkGeo: THREE.BufferGeometry;
   readonly treeLodGeo: THREE.BufferGeometry;
@@ -287,15 +288,21 @@ export function createFoliageController(): FoliageController {
         vec3 V = normalize(cameraPosition - vWorldPos);
 
         vec3 tint = mix(uBaseColor, uTipColor, smoothstep(0.1, 0.9, vHeightNorm));
-        vec3 albedo = card.rgb * tint * 1.65;
+        // When using a warm/sakura tint (e.g. Japanese Spring), derive card brightness from luminance
+        // so green needle channels do not cancel pink blossoms into olive-brown (V5).
+        float luma = dot(card.rgb, vec3(0.299, 0.587, 0.114));
+        float isBlossom = smoothstep(0.05, 0.18, uTipColor.r - uTipColor.g);
+        vec3 cardBase = mix(card.rgb, vec3(min(1.0, luma * 1.38)), isBlossom);
+        // Balanced albedo multiplier prevents overly bright flat lime pines (V8)
+        vec3 albedo = cardBase * tint * mix(1.18, 1.32, isBlossom);
 
-        float NdotL = clamp((dot(N, L) + 0.42) / 1.42, 0.0, 1.0);
-        vec3 hemi = mix(vec3(0.16, 0.22, 0.14), uHemiSky * 0.62, N.y * 0.5 + 0.5);
+        float NdotL = clamp((dot(N, L) + 0.34) / 1.34, 0.0, 1.0);
+        vec3 hemi = mix(vec3(0.12, 0.16, 0.11), uHemiSky * 0.54, N.y * 0.5 + 0.5);
 
         float backLight = pow(clamp(dot(V, -L), 0.0, 1.0), 2.8);
-        vec3 translucency = uSssColor * uSunColor * backLight * (0.4 + 0.6 * vHeightNorm) * 0.72;
+        vec3 translucency = uSssColor * uSunColor * backLight * (0.4 + 0.6 * vHeightNorm) * 0.42;
 
-        vec3 lit = albedo * (hemi + uSunColor * NdotL * 1.05) + translucency;
+        vec3 lit = albedo * (hemi + uSunColor * NdotL * 0.92) + translucency;
 
         float dist = length(cameraPosition - vWorldPos);
         float heightFactor = exp(-max(0.0, vWorldPos.y - uFogHeightBase) * uFogHeightFalloff);
@@ -329,14 +336,74 @@ export function createFoliageController(): FoliageController {
   const shrubGeo = createCrossedShrubGeometry();
 
   // Far-distance LOD geometry hydrated from Blender-exported pine_lod.glb (188 tris)
+  // Shares exact preset tint & exponential height fog uniforms so distant trees blend into mist (V8).
   const treeLodGeo = new THREE.ConeGeometry(2.1, 7.2, 7, 1);
   treeLodGeo.translate(0, 3.4, 0);
+  const lodIsBark = new Float32Array(treeLodGeo.getAttribute('position').count);
+  treeLodGeo.setAttribute('aIsBark', new THREE.BufferAttribute(lodIsBark, 1));
   treeLodGeo.userData.shared = true;
-  const lodMaterial = new THREE.MeshStandardMaterial({
-    color: '#46683f',
-    roughness: 0.9,
-    metalness: 0.0,
-    vertexColors: false,
+
+  const lodMaterial = new THREE.ShaderMaterial({
+    uniforms,
+    vertexShader: /* glsl */ `
+      attribute float aIsBark;
+      varying vec3 vWorldPos;
+      varying vec3 vWorldNormal;
+      varying float vIsBark;
+      varying float vHeightNorm;
+
+      void main() {
+        vIsBark = aIsBark;
+        vHeightNorm = clamp(position.y / 7.5, 0.0, 1.0);
+        vec4 mvPos = vec4(position, 1.0);
+        #ifdef USE_INSTANCING
+          mvPos = instanceMatrix * mvPos;
+        #endif
+        vec4 worldPos = modelMatrix * mvPos;
+        vWorldPos = worldPos.xyz;
+        mat3 nMat = mat3(modelMatrix);
+        #ifdef USE_INSTANCING
+          nMat = nMat * mat3(instanceMatrix);
+        #endif
+        vWorldNormal = normalize(nMat * normal);
+        gl_Position = projectionMatrix * viewMatrix * worldPos;
+      }
+    `,
+    fragmentShader: /* glsl */ `
+      uniform vec3 uSunDir;
+      uniform vec3 uSunColor;
+      uniform vec3 uHemiSky;
+      uniform vec3 uBaseColor;
+      uniform vec3 uTipColor;
+      uniform vec3 uFogColor;
+      uniform float uFogDensity;
+      uniform float uFogHeightBase;
+      uniform float uFogHeightFalloff;
+
+      varying vec3 vWorldPos;
+      varying vec3 vWorldNormal;
+      varying float vIsBark;
+      varying float vHeightNorm;
+
+      void main() {
+        vec3 N = normalize(vWorldNormal);
+        vec3 L = normalize(uSunDir);
+        vec3 foliageCol = mix(uBaseColor, uTipColor, smoothstep(0.15, 0.9, vHeightNorm)) * 0.72;
+        vec3 barkCol = vec3(0.28, 0.21, 0.16);
+        vec3 albedo = mix(foliageCol, barkCol, vIsBark);
+
+        float NdotL = clamp((dot(N, L) + 0.35) / 1.35, 0.0, 1.0);
+        vec3 hemi = mix(vec3(0.14, 0.17, 0.13), uHemiSky * 0.52, N.y * 0.5 + 0.5);
+        vec3 lit = albedo * (hemi + uSunColor * NdotL * 0.88);
+
+        float dist = length(cameraPosition - vWorldPos);
+        float heightFactor = exp(-max(0.0, vWorldPos.y - uFogHeightBase) * uFogHeightFalloff);
+        float fogAmt = 1.0 - exp(-pow(dist * uFogDensity, 1.45) * (0.65 + heightFactor * 0.7));
+        fogAmt = clamp(fogAmt, 0.0, 1.0);
+
+        gl_FragColor = vec4(mix(lit, uFogColor, fogAmt), 1.0);
+      }
+    `,
   });
 
   let lodLoaded = false;
@@ -346,9 +413,7 @@ export function createFoliageController(): FoliageController {
       if (disposed) return;
       const positions: number[] = [];
       const normals: number[] = [];
-      const colors: number[] = [];
-      const barkCol = new THREE.Color('#5a4232');
-      const needleCol = new THREE.Color('#3f6138');
+      const isBarkAttr: number[] = [];
       const tmpV = new THREE.Vector3();
       const tmpN = new THREE.Vector3();
       const nMat = new THREE.Matrix3();
@@ -364,7 +429,6 @@ export function createFoliageController(): FoliageController {
         const isBark =
           obj.name.includes('trunk') ||
           (obj.material instanceof THREE.Material && obj.material.name.includes('bark'));
-        const col = isBark ? barkCol : needleCol;
         nMat.getNormalMatrix(obj.matrixWorld);
 
         for (let i = 0; i < p.count; i += 1) {
@@ -376,7 +440,7 @@ export function createFoliageController(): FoliageController {
           } else {
             normals.push(0, 1, 0);
           }
-          colors.push(col.r, col.g, col.b);
+          isBarkAttr.push(isBark ? 1.0 : 0.0);
         }
         g.dispose();
         if (nonIdx !== g) nonIdx.dispose();
@@ -385,12 +449,9 @@ export function createFoliageController(): FoliageController {
       if (positions.length > 0) {
         treeLodGeo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
         treeLodGeo.setAttribute('normal', new THREE.Float32BufferAttribute(normals, 3));
-        treeLodGeo.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
+        treeLodGeo.setAttribute('aIsBark', new THREE.Float32BufferAttribute(isBarkAttr, 1));
         treeLodGeo.setIndex(null);
         treeLodGeo.computeBoundingSphere();
-        lodMaterial.color.set('#ffffff');
-        lodMaterial.vertexColors = true;
-        lodMaterial.needsUpdate = true;
         lodLoaded = true;
       }
     },

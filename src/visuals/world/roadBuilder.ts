@@ -18,8 +18,11 @@ export interface RoadChunkMaterials {
   guardrail: THREE.MeshStandardMaterial;
   concrete: THREE.MeshStandardMaterial;
   tunnelInterior: THREE.MeshStandardMaterial;
+  gravelShoulder: THREE.MeshStandardMaterial;
   markerOrange: THREE.MeshStandardMaterial;
   tunnelLight: THREE.MeshStandardMaterial;
+  tunnelLightHousing: THREE.MeshStandardMaterial;
+  tunnelLightGlow: THREE.MeshBasicMaterial;
   foliage: FoliageController;
 }
 
@@ -285,42 +288,132 @@ function buildTerrainSide(
 }
 
 /**
- * Builds clean concrete tunnel bores with vertical lower retaining walls,
- * smooth arched vault ceiling, recessed ceiling strip lighting, and solid
- * portal collar frames at open tunnel entrances/exits.
+ * Builds a feathered gravel/dirt verge ribbon bridging the hard asphalt edge
+ * into the terrain embankment so roads never cut a razor-sharp seam into grass (V6).
+ */
+function buildShoulderVerge(
+  frames: FrameSample[],
+  side: -1 | 1,
+  material: THREE.Material,
+): THREE.Mesh {
+  const width = 2.4;
+  const positions: number[] = [];
+  const uvs: number[] = [];
+  const indices: number[] = [];
+
+  for (let i = 0; i < frames.length; i += 1) {
+    const f = frames[i];
+    const innerEdge = f.pos
+      .clone()
+      .addScaledVector(f.right, side * (f.halfTotalWidth - 0.16))
+      .addScaledVector(f.up, -0.01);
+    const outerX = f.pos.x + f.flatRight.x * side * (f.halfTotalWidth + width);
+    const outerZ = f.pos.z + f.flatRight.z * side * (f.halfTotalWidth + width);
+    const outerY = sampleContinuousTerrainY(outerX, outerZ, f.pos.y, width, side, f.hint) + 0.04;
+
+    const vCoord = f.arcLength / 6.0;
+    positions.push(innerEdge.x, innerEdge.y, innerEdge.z, outerX, outerY, outerZ);
+    uvs.push(0.0, vCoord, 1.0, vCoord);
+
+    if (i < frames.length - 1) {
+      const b = i * 2;
+      if (side === 1) {
+        indices.push(b, b + 1, b + 2, b + 1, b + 3, b + 2);
+      } else {
+        indices.push(b, b + 2, b + 1, b + 1, b + 2, b + 3);
+      }
+    }
+  }
+
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+  geo.setIndex(indices);
+  geo.computeVertexNormals();
+
+  const mesh = new THREE.Mesh(geo, material);
+  mesh.receiveShadow = true;
+  mesh.renderOrder = 1;
+  return mesh;
+}
+
+/**
+ * Builds clean concrete tunnel bores with separate single-sided inner & outer shells
+ * (fixing the V1 opposite-winding shared-vertex normal cancellation bug!),
+ * smooth analytical arch normals, properly tiled concrete PBR maps, flush
+ * ceiling luminaire housings + radial glow falloff (V3), and solid portals.
  */
 function buildTunnelBore(
   frames: FrameSample[],
   interiorMat: THREE.Material,
   portalMat: THREE.Material,
   lightMat: THREE.Material,
+  housingMat: THREE.Material,
+  glowMat: THREE.Material,
 ): THREE.Group {
   const grp = new THREE.Group();
-  const arcSegments = 16;
+  const arcSegments = 24;
 
   // Detect contiguous tunnel spans inside this chunk
   let spanStart = -1;
   const flushSpan = (start: number, end: number): void => {
     if (end - start < 1) return;
 
-    const positions: number[] = [];
-    const uvs: number[] = [];
-    const indices: number[] = [];
+    const innerPositions: number[] = [];
+    const innerNormals: number[] = [];
+    const innerUvs: number[] = [];
+    const innerIndices: number[] = [];
+
+    const outerPositions: number[] = [];
+    const outerNormals: number[] = [];
+    const outerUvs: number[] = [];
+    const outerIndices: number[] = [];
+
     const ringStride = arcSegments + 1;
+    const archH = 7.2;
+    const shellThickness = 0.95;
 
     for (let i = start; i <= end; i += 1) {
       const f = frames[i];
       const innerHalfW = f.halfTotalWidth + 0.55;
-      const archH = 7.2;
+      const outerHalfW = innerHalfW + shellThickness;
+      const outerArchH = archH + shellThickness;
 
       for (let a = 0; a <= arcSegments; a += 1) {
         const t = a / arcSegments;
         const theta = t * Math.PI; // 0 (right) -> PI (left)
-        const rx = Math.cos(theta) * innerHalfW;
-        const ry = Math.sin(theta) * archH + 0.1;
-        const p = f.pos.clone().addScaledVector(f.right, rx).addScaledVector(f.up, ry);
-        positions.push(p.x, p.y, p.z);
-        uvs.push(t * 4.0, f.arcLength / 10.0);
+        const cosT = Math.cos(theta);
+        const sinT = Math.sin(theta);
+
+        // Inner vault vertex + exact inward-pointing ellipse normal (no faceted warping!)
+        const pIn = f.pos
+          .clone()
+          .addScaledVector(f.right, cosT * innerHalfW)
+          .addScaledVector(f.up, sinT * archH + 0.1);
+        innerPositions.push(pIn.x, pIn.y, pIn.z);
+
+        const nIn = f.right
+          .clone()
+          .multiplyScalar(-cosT / innerHalfW)
+          .addScaledVector(f.up, -sinT / archH)
+          .normalize();
+        innerNormals.push(nIn.x, nIn.y, nIn.z);
+        innerUvs.push(t * 2.0, f.arcLength / 14.0);
+
+        // Outer concrete/rock shell vertex + outward-pointing ellipse normal (separate geometry!)
+        const pOut = f.pos
+          .clone()
+          .addScaledVector(f.right, cosT * outerHalfW)
+          .addScaledVector(f.up, sinT * outerArchH + 0.1);
+        outerPositions.push(pOut.x, pOut.y, pOut.z);
+
+        const nOut = f.right
+          .clone()
+          .multiplyScalar(cosT / outerHalfW)
+          .addScaledVector(f.up, sinT / outerArchH)
+          .normalize();
+        outerNormals.push(nOut.x, nOut.y, nOut.z);
+        outerUvs.push(t * 2.0, f.arcLength / 14.0);
       }
 
       if (i < end) {
@@ -330,38 +423,50 @@ function buildTunnelBore(
           const p1 = p0 + 1;
           const p2 = p0 + ringStride;
           const p3 = p2 + 1;
-          // Inside-facing normal + outside-facing normal for crisp double-walled vault
-          indices.push(p0, p2, p1, p1, p2, p3);
-          indices.push(p0, p1, p2, p1, p3, p2);
+          // Single-sided inward winding for inner vault (verified against nIn dot view)
+          innerIndices.push(p0, p1, p2, p1, p3, p2);
+          // Single-sided outward winding for outer shell (opposite face, separate vertices!)
+          outerIndices.push(p0, p2, p1, p1, p2, p3);
         }
       }
     }
 
-    const vaultGeo = new THREE.BufferGeometry();
-    vaultGeo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
-    vaultGeo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
-    vaultGeo.setIndex(indices);
-    vaultGeo.computeVertexNormals();
+    const innerGeo = new THREE.BufferGeometry();
+    innerGeo.setAttribute('position', new THREE.Float32BufferAttribute(innerPositions, 3));
+    innerGeo.setAttribute('normal', new THREE.Float32BufferAttribute(innerNormals, 3));
+    innerGeo.setAttribute('uv', new THREE.Float32BufferAttribute(innerUvs, 2));
+    innerGeo.setIndex(innerIndices);
 
-    const shell = new THREE.Mesh(vaultGeo, interiorMat);
-    shell.receiveShadow = true;
-    grp.add(shell);
+    const innerShell = new THREE.Mesh(innerGeo, interiorMat);
+    innerShell.receiveShadow = true;
+    grp.add(innerShell);
+
+    const outerGeo = new THREE.BufferGeometry();
+    outerGeo.setAttribute('position', new THREE.Float32BufferAttribute(outerPositions, 3));
+    outerGeo.setAttribute('normal', new THREE.Float32BufferAttribute(outerNormals, 3));
+    outerGeo.setAttribute('uv', new THREE.Float32BufferAttribute(outerUvs, 2));
+    outerGeo.setIndex(outerIndices);
+
+    const outerShell = new THREE.Mesh(outerGeo, portalMat);
+    outerShell.castShadow = true;
+    outerShell.receiveShadow = true;
+    grp.add(outerShell);
 
     // Solid concrete portal headwall + flared retaining wing walls + lit portal rim beacons
     const addPortalHeadwall = (idx: number, isEntrance: boolean): void => {
       const f = frames[idx];
       const hw = f.halfTotalWidth + 0.6;
-      const archH = 7.3;
+      const portalArchH = 7.3;
 
       // Single closed U-shaped arch portal polygon (no hole touching bottom edge -> guaranteed open bore!)
       const shape = new THREE.Shape();
       const outerW = hw + 3.4;
-      const outerH = archH + 2.8;
+      const outerH = portalArchH + 2.8;
       shape.moveTo(-outerW, -0.4);
       shape.lineTo(-hw, -0.4);
-      for (let a = 18; a >= 0; a -= 1) {
-        const th = (a / 18) * Math.PI;
-        shape.lineTo(Math.cos(th) * hw, Math.sin(th) * archH + 0.05);
+      for (let a = 24; a >= 0; a -= 1) {
+        const th = (a / 24) * Math.PI;
+        shape.lineTo(Math.cos(th) * hw, Math.sin(th) * portalArchH + 0.05);
       }
       shape.lineTo(hw, -0.4);
       shape.lineTo(outerW, -0.4);
@@ -377,6 +482,7 @@ function buildTunnelBore(
         bevelSegments: 2,
       });
       wallGeo.translate(0, 0, -0.7);
+      wallGeo.computeVertexNormals();
       const wall = new THREE.Mesh(wallGeo, portalMat);
       wall.position.copy(f.pos);
       const lookMat = new THREE.Matrix4().makeBasis(f.right, f.up, f.tangent.clone().negate());
@@ -407,7 +513,7 @@ function buildTunnelBore(
       const brow = new THREE.Mesh(browGeo, lightMat);
       brow.position
         .copy(f.pos)
-        .addScaledVector(f.up, archH + 0.85)
+        .addScaledVector(f.up, portalArchH + 0.85)
         .addScaledVector(f.tangent, isEntrance ? -0.78 : 0.78);
       brow.quaternion.copy(wall.quaternion);
       grp.add(brow);
@@ -416,15 +522,31 @@ function buildTunnelBore(
     if (start > 0) addPortalHeadwall(start, true);
     if (end < frames.length - 1) addPortalHeadwall(end, false);
 
-    // Continuous warm ceiling light fixtures inside tunnel bore
-    const lampGeo = new THREE.BoxGeometry(2.2, 0.16, 1.6);
+    // Flush-mounted recessed ceiling luminaires + soft warm glow falloff planes (V3)
+    const bezelGeo = new THREE.BoxGeometry(1.1, 0.14, 2.6);
+    const stripGeo = new THREE.BoxGeometry(0.76, 0.06, 2.25);
+    const glowPlaneGeo = new THREE.PlaneGeometry(5.8, 7.2);
+    glowPlaneGeo.rotateX(Math.PI / 2);
     for (let i = start; i <= end; i += 2) {
       const f = frames[i];
-      const lamp = new THREE.Mesh(lampGeo, lightMat);
-      lamp.position.copy(f.pos).addScaledVector(f.up, 7.05);
       const lookMat = new THREE.Matrix4().makeBasis(f.right, f.up, f.tangent.clone().negate());
-      lamp.quaternion.setFromRotationMatrix(lookMat);
-      grp.add(lamp);
+      const q = new THREE.Quaternion().setFromRotationMatrix(lookMat);
+      const apexY = archH + 0.1;
+
+      const bezel = new THREE.Mesh(bezelGeo, housingMat);
+      bezel.position.copy(f.pos).addScaledVector(f.up, apexY - 0.03);
+      bezel.quaternion.copy(q);
+      grp.add(bezel);
+
+      const strip = new THREE.Mesh(stripGeo, lightMat);
+      strip.position.copy(f.pos).addScaledVector(f.up, apexY - 0.085);
+      strip.quaternion.copy(q);
+      grp.add(strip);
+
+      const glow = new THREE.Mesh(glowPlaneGeo, glowMat);
+      glow.position.copy(f.pos).addScaledVector(f.up, apexY - 0.22);
+      glow.quaternion.copy(q);
+      grp.add(glow);
     }
   };
 
@@ -543,9 +665,11 @@ export function buildTrackChunkVisual(
     group.add(markerInst);
   }
 
-  // 4. Continuous world-space triplanar terrain skirts on both sides (zero chunk seams!)
+  // 4. Continuous world-space triplanar terrain skirts + feathered gravel/dirt verge (V6)
   group.add(buildTerrainSide(frames, -1, mats.terrain));
   group.add(buildTerrainSide(frames, 1, mats.terrain));
+  group.add(buildShoulderVerge(frames, -1, mats.gravelShoulder));
+  group.add(buildShoulderVerge(frames, 1, mats.gravelShoulder));
 
   // 5. Overpass piers & clean continuous tunnel bore/portal
   const pierGeo = new THREE.BoxGeometry(1.6, 24, 1.6);
@@ -566,7 +690,14 @@ export function buildTrackChunkVisual(
     }
   }
 
-  const tunnelBore = buildTunnelBore(frames, mats.tunnelInterior, mats.concrete, mats.tunnelLight);
+  const tunnelBore = buildTunnelBore(
+    frames,
+    mats.tunnelInterior,
+    mats.concrete,
+    mats.tunnelLight,
+    mats.tunnelLightHousing,
+    mats.tunnelLightGlow,
+  );
   if (tunnelBore.children.length > 0) {
     group.add(tunnelBore);
   }

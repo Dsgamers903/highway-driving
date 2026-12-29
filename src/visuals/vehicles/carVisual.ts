@@ -5,6 +5,7 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import type { Telemetry } from '../types';
+import { createContactShadow } from './contactShadow';
 import { createAutomotiveMaterials } from './materials';
 
 export interface VehicleVisualInstance {
@@ -300,6 +301,10 @@ export function createCarVisual(): VehicleVisualInstance {
     }
   }
 
+  // Soft radial contact shadow seated flush above road surface (y = 0.02, slope-aligned via root)
+  const contactShadow = createContactShadow(2.45, 5.1, 0.72);
+  root.add(contactShadow.mesh);
+
   // Reflection capture anchor roughly centered inside body
   const reflectTarget = new THREE.Object3D();
   reflectTarget.position.set(0, 0.95, 0);
@@ -477,10 +482,11 @@ export function createCarVisual(): VehicleVisualInstance {
     },
     dispose(): void {
       root.traverse((obj) => {
-        if (obj instanceof THREE.Mesh) {
+        if (obj instanceof THREE.Mesh && obj !== contactShadow.mesh) {
           obj.geometry.dispose();
         }
       });
+      contactShadow.dispose();
       mats.dispose();
     },
   };
