@@ -2,6 +2,7 @@ import type { SimulationState } from '../types';
 import { approach, clamp } from '../types';
 
 const G = 9.81;
+const YAW_DAMPING = 0.35;
 
 // A normalized, load-sensitive tyre curve. Forces are expressed per unit mass.
 function lateralForce(slip: number, load: number, nominal: number, grip: number, longitudinal: number): number {
@@ -34,7 +35,8 @@ export function stepCarTires(state: SimulationState, wheelbase: number, grip: nu
       grip * (handbrake ? 0.48 : 1), state.longitudinalG * (handbrake ? 1.5 : 1.15));
     lateral = front + rear;
     state.lateralSpeed += lateral * substep;
-    state.yawRate = clamp(state.yawRate + (-front * lf + rear * lr) / inertiaPerMass * substep, -4, 4);
+    state.yawRate = clamp((state.yawRate + (-front * lf + rear * lr) / inertiaPerMass * substep) *
+      Math.exp(-YAW_DAMPING * substep), -4, 4);
     // Rotate velocity into the new body frame without creating kinetic energy.
     const angle = state.yawRate * substep;
     const forward = state.speed * Math.cos(angle) - state.lateralSpeed * Math.sin(angle);

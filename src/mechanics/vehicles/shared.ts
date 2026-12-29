@@ -155,10 +155,12 @@ export function stepDynamics(
   state.distanceTraveled += Math.hypot(state.speed, state.lateralSpeed) * dt;
   state.wheelSpin += state.speed / (tuning.bike ? 0.33 : 0.36) * dt;
   const leanLimit = tuning.bike ? Math.PI / 4 : config.maxLeanAngle;
+  const standstillLeanScale = clamp(Math.abs(state.speed) / 4, 0, 1);
   const leanTarget = tuning.bike
-    ? clamp(intendedLean * 0.85 + Math.atan(state.lateralG) * 0.15, -leanLimit, leanLimit)
+    ? clamp(intendedLean * 0.85 + Math.atan(state.lateralG) * 0.15, -leanLimit, leanLimit) *
+      standstillLeanScale * standstillLeanScale
     : clamp(state.lateralG * leanLimit, -leanLimit, leanLimit);
-  state.leanAngle = approach(state.leanAngle, leanTarget, tuning.bike ? 9 : 7, dt);
+  state.leanAngle = approach(state.leanAngle, leanTarget, tuning.bike ? 9 + 3 * (1 - standstillLeanScale) : 7, dt);
   const pitchTarget = clamp(state.longitudinalG * (tuning.bike ? 0.035 : 0.022), -0.065, tuning.bike ? 0.07 : 0.045);
   state.pitchAngle = approach(state.pitchAngle, pitchTarget, 8, dt);
   updateSuspension(state, tuning, dt);
