@@ -131,7 +131,7 @@ export function stepDynamics(
   const recoveryYaw = -state.lateralSpeed / Math.max(5, Math.abs(state.speed)) * 1.5;
   const targetYaw = clamp(requestedYaw + recoveryYaw, -maxYaw, maxYaw);
   if (!tuning.bike && state.speed > 3) {
-    stepCarTires(state, config.wheelbase, tuning.grip * grip, input.handbrake, dt);
+    stepCarTires(state, config.wheelbase, tuning.grip * grip, input.handbrake, tuning.handbrakeGrip, dt);
   } else {
     state.yawRate = approach(state.yawRate, targetYaw, tuning.bike ? 12 : 8, dt);
     state.lateralG = clamp(state.speed * state.yawRate / G, -3, 3);
