@@ -622,6 +622,8 @@ export function buildTrackChunkVisual(
   }
 
   if (treeMatrices.length > 0) {
+    // High-detail instanced alpha-card bough pine + bark_brown_02 trunk (near camera)
+    const highGroup = new THREE.Group();
     const canopyInst = new THREE.InstancedMesh(
       mats.foliage.treeCanopyGeo,
       mats.foliage.canopyMaterial,
@@ -632,13 +634,31 @@ export function buildTrackChunkVisual(
       mats.foliage.trunkMaterial,
       treeMatrices.length,
     );
+    // Far-distance LOD: Blender pine_lod.glb (188 tris/tree, single draw call)
+    const lodInst = new THREE.InstancedMesh(
+      mats.foliage.treeLodGeo,
+      mats.foliage.lodMaterial,
+      treeMatrices.length,
+    );
     for (let i = 0; i < treeMatrices.length; i += 1) {
       canopyInst.setMatrixAt(i, treeMatrices[i]);
       trunkInst.setMatrixAt(i, treeMatrices[i]);
+      lodInst.setMatrixAt(i, treeMatrices[i]);
     }
     canopyInst.instanceMatrix.needsUpdate = true;
     trunkInst.instanceMatrix.needsUpdate = true;
-    group.add(canopyInst, trunkInst);
+    lodInst.instanceMatrix.needsUpdate = true;
+    highGroup.add(canopyInst, trunkInst);
+
+    const chunkMid = frames[Math.floor(frames.length / 2)].pos;
+    const lod = new THREE.LOD();
+    lod.position.copy(chunkMid);
+    // Offset child meshes back into world coordinates relative to chunk midpoint
+    highGroup.position.copy(chunkMid).negate();
+    lodInst.position.copy(chunkMid).negate();
+    lod.addLevel(highGroup, 0);
+    lod.addLevel(lodInst, mats.foliage.lodSwapDistance);
+    group.add(lod);
   }
 
   if (shrubMatrices.length > 0) {

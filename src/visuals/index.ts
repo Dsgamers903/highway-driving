@@ -196,8 +196,29 @@ export function init(
     },
   };
 
-  // Expose camera rig preview hook non-destructively for visual review harness
-  (handle as VisualsHandle & { _cameraRig?: CameraRig })._cameraRig = cameraRig;
+  // Expose non-destructive helpers for preview & real per-pass reflection profiling
+  const ext = handle as VisualsHandle & {
+    _cameraRig?: CameraRig;
+    getRenderProfile?: () => {
+      preset: PresetId;
+      mainPass: { calls: number; triangles: number; geometries: number; textures: number };
+      cubeProbe: { calls: number; triangles: number; updatedThisFrame: boolean; resolution: number };
+      planarReflection: {
+        calls: number;
+        triangles: number;
+        width: number;
+        height: number;
+        rendered: boolean;
+      } | null;
+    };
+  };
+  ext._cameraRig = cameraRig;
+  ext.getRenderProfile = () => ({
+    preset: activePresetId,
+    mainPass: { ...pipeline.lastMainPassStats },
+    cubeProbe: { ...vehicles.lastProbeStats },
+    planarReflection: activePresetRuntime.getPlanarStats?.() ?? null,
+  });
 
   return handle;
 }

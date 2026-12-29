@@ -6,9 +6,18 @@
 
 import * as THREE from 'three';
 
+export interface PlanarReflectionStats {
+  calls: number;
+  triangles: number;
+  width: number;
+  height: number;
+  rendered: boolean;
+}
+
 export interface PlanarRoadReflector {
   readonly texture: THREE.Texture;
   readonly textureMatrix: THREE.Matrix4;
+  readonly lastStats: PlanarReflectionStats;
   update(
     renderer: THREE.WebGLRenderer,
     scene: THREE.Scene,
@@ -47,15 +56,26 @@ export function createPlanarRoadReflector(
   const rotMat = new THREE.Matrix4();
   const clipPlane = new THREE.Plane();
 
+  const lastStats: PlanarReflectionStats = {
+    calls: 0,
+    triangles: 0,
+    width: w,
+    height: h,
+    rendered: false,
+  };
+
   return {
     texture: renderTarget.texture,
     textureMatrix,
+    lastStats,
     setSize(fullWidth: number, fullHeight: number): void {
       const nw = Math.max(256, Math.round(fullWidth * 0.5));
       const nh = Math.max(144, Math.round(fullHeight * 0.5));
       if (renderTarget.width !== nw || renderTarget.height !== nh) {
         renderTarget.setSize(nw, nh);
       }
+      lastStats.width = nw;
+      lastStats.height = nh;
     },
     update(
       renderer: THREE.WebGLRenderer,
@@ -68,7 +88,10 @@ export function createPlanarRoadReflector(
       camPos.setFromMatrixPosition(mainCamera.matrixWorld);
 
       // Only capture when camera is above the road plane
-      if (camPos.y <= planeY + 0.1) return;
+      if (camPos.y <= planeY + 0.1) {
+        lastStats.rendered = false;
+        return;
+      }
 
       view.subVectors(reflectorPos, camPos);
       view.reflect(normal).negate().add(reflectorPos);
@@ -104,11 +127,14 @@ export function createPlanarRoadReflector(
       const prevTarget = renderer.getRenderTarget();
       const prevXr = renderer.xr.enabled;
       const prevShadowAuto = renderer.shadowMap.autoUpdate;
+      const prevAutoReset = renderer.info.autoReset;
       const prevClip = renderer.clippingPlanes;
       const prevLocalClip = renderer.localClippingEnabled;
 
       renderer.xr.enabled = false;
       renderer.shadowMap.autoUpdate = false;
+      renderer.info.autoReset = false;
+      renderer.info.reset();
       renderer.localClippingEnabled = false;
       renderer.clippingPlanes = [clipPlane];
 
@@ -120,10 +146,15 @@ export function createPlanarRoadReflector(
       renderer.clear();
       renderer.render(scene, virtualCamera);
 
+      lastStats.calls = renderer.info.render.calls;
+      lastStats.triangles = renderer.info.render.triangles;
+      lastStats.rendered = true;
+
       if (hideDuringCapture) hideDuringCapture.visible = prevVis;
       renderer.setRenderTarget(prevTarget);
       renderer.xr.enabled = prevXr;
       renderer.shadowMap.autoUpdate = prevShadowAuto;
+      renderer.info.autoReset = prevAutoReset;
       renderer.clippingPlanes = prevClip;
       renderer.localClippingEnabled = prevLocalClip;
     },

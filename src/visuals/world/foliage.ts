@@ -3,6 +3,7 @@
 // wind sway and sun-facing leaf translucency (subsurface scattering).
 
 import * as THREE from 'three';
+import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { loadPBRTextureSet } from './assetLibrary';
 
 function createPineBoughCardTexture(size = 256): THREE.CanvasTexture {
@@ -184,9 +185,13 @@ function createCrossedShrubGeometry(): THREE.BufferGeometry {
 export interface FoliageController {
   readonly canopyMaterial: THREE.ShaderMaterial;
   readonly trunkMaterial: THREE.MeshStandardMaterial;
+  readonly lodMaterial: THREE.MeshStandardMaterial;
   readonly treeCanopyGeo: THREE.BufferGeometry;
   readonly treeTrunkGeo: THREE.BufferGeometry;
+  readonly treeLodGeo: THREE.BufferGeometry;
   readonly shrubGeo: THREE.BufferGeometry;
+  readonly lodSwapDistance: number;
+  isLodReady(): boolean;
   setTime(elapsedTime: number): void;
   setSun(dir: THREE.Vector3, colorHex: string, hemiSkyHex: string): void;
   setFog(colorHex: string, density: number, heightBase: number, heightFalloff: number): void;
@@ -323,12 +328,88 @@ export function createFoliageController(): FoliageController {
   treeTrunkGeo.translate(0, 2.0, 0);
   const shrubGeo = createCrossedShrubGeometry();
 
+  // Far-distance LOD geometry hydrated from Blender-exported pine_lod.glb (188 tris)
+  const treeLodGeo = new THREE.ConeGeometry(2.1, 7.2, 7, 1);
+  treeLodGeo.translate(0, 3.4, 0);
+  treeLodGeo.userData.shared = true;
+  const lodMaterial = new THREE.MeshStandardMaterial({
+    color: '#46683f',
+    roughness: 0.9,
+    metalness: 0.0,
+    vertexColors: false,
+  });
+
+  let lodLoaded = false;
+  new GLTFLoader().load(
+    '/assets/models/pine_lod.glb',
+    (gltf) => {
+      if (disposed) return;
+      const positions: number[] = [];
+      const normals: number[] = [];
+      const colors: number[] = [];
+      const barkCol = new THREE.Color('#5a4232');
+      const needleCol = new THREE.Color('#3f6138');
+      const tmpV = new THREE.Vector3();
+      const tmpN = new THREE.Vector3();
+      const nMat = new THREE.Matrix3();
+
+      gltf.scene.updateMatrixWorld(true);
+      gltf.scene.traverse((obj) => {
+        if (!(obj instanceof THREE.Mesh)) return;
+        const g = obj.geometry.clone();
+        g.applyMatrix4(obj.matrixWorld);
+        const nonIdx = g.index ? g.toNonIndexed() : g;
+        const p = nonIdx.getAttribute('position');
+        const n = nonIdx.getAttribute('normal');
+        const isBark =
+          obj.name.includes('trunk') ||
+          (obj.material instanceof THREE.Material && obj.material.name.includes('bark'));
+        const col = isBark ? barkCol : needleCol;
+        nMat.getNormalMatrix(obj.matrixWorld);
+
+        for (let i = 0; i < p.count; i += 1) {
+          tmpV.fromBufferAttribute(p, i);
+          positions.push(tmpV.x, tmpV.y, tmpV.z);
+          if (n) {
+            tmpN.fromBufferAttribute(n, i).normalize();
+            normals.push(tmpN.x, tmpN.y, tmpN.z);
+          } else {
+            normals.push(0, 1, 0);
+          }
+          colors.push(col.r, col.g, col.b);
+        }
+        g.dispose();
+        if (nonIdx !== g) nonIdx.dispose();
+      });
+
+      if (positions.length > 0) {
+        treeLodGeo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+        treeLodGeo.setAttribute('normal', new THREE.Float32BufferAttribute(normals, 3));
+        treeLodGeo.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
+        treeLodGeo.setIndex(null);
+        treeLodGeo.computeBoundingSphere();
+        lodMaterial.color.set('#ffffff');
+        lodMaterial.vertexColors = true;
+        lodMaterial.needsUpdate = true;
+        lodLoaded = true;
+      }
+    },
+    undefined,
+    () => {
+      // Retain lightweight fallback cone geometry on error
+    },
+  );
+
   return {
     canopyMaterial,
     trunkMaterial,
+    lodMaterial,
     treeCanopyGeo,
     treeTrunkGeo,
+    treeLodGeo,
     shrubGeo,
+    lodSwapDistance: 135,
+    isLodReady: () => lodLoaded,
     setTime(elapsedTime: number): void {
       uniforms.uTime.value = elapsedTime;
     },
@@ -353,8 +434,10 @@ export function createFoliageController(): FoliageController {
       boughTex.dispose();
       canopyMaterial.dispose();
       trunkMaterial.dispose();
+      lodMaterial.dispose();
       treeCanopyGeo.dispose();
       treeTrunkGeo.dispose();
+      treeLodGeo.dispose();
       shrubGeo.dispose();
     },
   };

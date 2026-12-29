@@ -373,10 +373,9 @@ export function createCarVisual(): VehicleVisualInstance {
       });
 
       glbBodyGroup.add(model);
-      glbBodyGroup.scale.set(1.12, 1.08, 1.0);
       for (const dw of detachedWheels) {
         const steerPivot = new THREE.Group();
-        steerPivot.position.set(dw.node.position.x * 0.88, dw.node.position.y, dw.node.position.z);
+        steerPivot.position.copy(dw.node.position);
         steerPivot.userData.baseY = dw.node.position.y;
         glbRoot.add(steerPivot);
         dw.node.position.set(0, 0, 0);

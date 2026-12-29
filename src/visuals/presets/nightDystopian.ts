@@ -597,6 +597,9 @@ export const nightDystopianPreset: VisualPresetModule = {
     return {
       id: 'night-dystopian',
       envMap,
+      getPlanarStats() {
+        return { ...planarReflector.lastStats };
+      },
       onChunksChanged(chunks: TrackChunk[]): void {
         syncDecorChunks(chunks);
         propScatter.syncChunks(chunks);

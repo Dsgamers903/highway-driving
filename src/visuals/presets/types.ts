@@ -3,9 +3,12 @@ import type { RenderPipeline } from '../pipeline';
 import type { GraphicsConfig, PresetId, Telemetry, TrackChunk } from '../types';
 import type { WorldVisualManager } from '../world';
 
+import type { PlanarReflectionStats } from '../world/planarReflection';
+
 export interface ActivePresetRuntime {
   readonly id: PresetId;
   readonly envMap: THREE.Texture | null;
+  getPlanarStats?(): PlanarReflectionStats | null;
   onChunksChanged?(chunks: TrackChunk[], config: GraphicsConfig): void;
   update(
     playerPos: THREE.Vector3,

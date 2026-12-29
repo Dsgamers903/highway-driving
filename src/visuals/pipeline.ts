@@ -112,11 +112,19 @@ const MotionBlurShader = {
   `,
 };
 
+export interface RenderPassStats {
+  calls: number;
+  triangles: number;
+  geometries: number;
+  textures: number;
+}
+
 export interface RenderPipeline {
   readonly renderer: THREE.WebGLRenderer;
   readonly composer: EffectComposer;
   readonly heatHazePass: ShaderPass;
   readonly pmremGenerator: THREE.PMREMGenerator;
+  readonly lastMainPassStats: RenderPassStats;
   updateSize(width: number, height: number, config: GraphicsConfig): void;
   applyConfig(config: GraphicsConfig): void;
   setSunAtmosphere(
@@ -158,7 +166,25 @@ export function createRenderPipeline(
   pmremGenerator.compileEquirectangularShader();
 
   const composer = new EffectComposer(renderer);
+  const lastMainPassStats: RenderPassStats = {
+    calls: 0,
+    triangles: 0,
+    geometries: 0,
+    textures: 0,
+  };
   const renderPass = new RenderPass(scene, camera);
+  const origRenderPassFn = renderPass.render.bind(renderPass);
+  renderPass.render = (r, writeBuffer, readBuffer, deltaTime, maskActive): void => {
+    const prevAutoReset = r.info.autoReset;
+    r.info.autoReset = false;
+    r.info.reset();
+    origRenderPassFn(r, writeBuffer, readBuffer, deltaTime, maskActive);
+    lastMainPassStats.calls = r.info.render.calls;
+    lastMainPassStats.triangles = r.info.render.triangles;
+    lastMainPassStats.geometries = r.info.memory.geometries;
+    lastMainPassStats.textures = r.info.memory.textures;
+    r.info.autoReset = prevAutoReset;
+  };
   composer.addPass(renderPass);
 
   // Deferred Bloom pass — created disabled while enableBloom is false
@@ -272,6 +298,7 @@ export function createRenderPipeline(
     composer,
     heatHazePass,
     pmremGenerator,
+    lastMainPassStats,
     updateSize,
     applyConfig,
     setSunAtmosphere,

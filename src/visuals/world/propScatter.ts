@@ -43,14 +43,31 @@ function getNormalizedProp(slug: PropSlug): Promise<NormalizedProp | null> {
 
   const p = loadPropModel(slug).then((loaded: LoadedPropModel | null) => {
     if (!loaded) return null;
-    const box = new THREE.Box3().setFromObject(loaded.scene);
+    // shrub_02.gltf packs 4 full LOD0 shrubs side-by-side (27,254 tris total).
+    // Extract the single lightest variant (shrub_02_b, 5,242 tris) and re-center it.
+    let template: THREE.Group = loaded.scene;
+    if (slug === 'shrub_02') {
+      const single = loaded.scene.getObjectByName('shrub_02_b');
+      if (single) {
+        const wrapper = new THREE.Group();
+        const clone = single.clone(true);
+        const sBox = new THREE.Box3().setFromObject(clone);
+        const sCenter = new THREE.Vector3();
+        sBox.getCenter(sCenter);
+        clone.position.x -= sCenter.x;
+        clone.position.z -= sCenter.z;
+        wrapper.add(clone);
+        template = wrapper;
+      }
+    }
+    const box = new THREE.Box3().setFromObject(template);
     const size = new THREE.Vector3();
     box.getSize(size);
     const maxDimY = Math.max(0.05, size.y);
     const targetScale = TARGET_HEIGHT[slug] / maxDimY;
     const yOffset = -box.min.y * targetScale;
     return {
-      template: loaded.scene,
+      template,
       yOffset,
       targetScale,
     };
@@ -123,8 +140,8 @@ export function createPresetPropScatter(
       const halfTotal = pt.roadWidth * 0.5 + pt.shoulderWidth;
 
       if (presetId === 'night-dystopian') {
-        // Place real CC0 concrete jersey barriers at regular shoulder intervals
-        if (i % 4 === 0) {
+        // Place real CC0 concrete jersey barriers at sparse hero intervals (LOD0 = 23.8K tris each)
+        if (i === 4) {
           for (const side of [-1, 1] as const) {
             const barrier = cloneProp('concrete_road_barrier_02', 1.0);
             if (barrier) {
@@ -136,9 +153,9 @@ export function createPresetPropScatter(
             }
           }
         }
-        // Place real CC0 detailed street lamps flanking the expressway
-        if (i === 2 || i === 6) {
-          const side: -1 | 1 = i === 2 ? -1 : 1;
+        // Place one real CC0 detailed street lamp per chunk (LOD0 = 30.6K tris each)
+        if (i === 2) {
+          const side: -1 | 1 = Math.abs(chunk.id) % 2 === 0 ? -1 : 1;
           const lamp = cloneProp('street_lamp_01', 1.05);
           if (lamp) {
             const lx = pos.x + right.x * side * (halfTotal + 1.15);
@@ -150,22 +167,19 @@ export function createPresetPropScatter(
           }
         }
       } else if (presetId === 'japanese-spring') {
-        // Real CC0 shrub_02 undergrowth on embankments
-        if (weights.overpass < 0.35) {
-          for (const side of [-1, 1] as const) {
-            const r = hash(Math.round(-pt.pos.z) * 13 + side * 7);
-            if (r < 0.45) {
-              const d = 1.9 + r * 4.5;
-              const sx = pos.x + flatRight.x * side * (halfTotal + 0.04 + d);
-              const sz = pos.z + flatRight.z * side * (halfTotal + 0.04 + d);
-              const sy = sampleContinuousTerrainY(sx, sz, pos.y, d, side, pt.landmarkHint);
-              const shrub = cloneProp('shrub_02', 0.85 + r * 0.7);
-              if (shrub) {
-                shrub.position.set(sx, sy + (shrub.userData.yOffset as number) - 0.14, sz);
-                shrub.rotation.y = r * Math.PI * 2;
-                grp.add(shrub);
-              }
-            }
+        // Real CC0 shrub_02_b hero undergrowth accents (single variant = 5.2K tris)
+        if (weights.overpass < 0.35 && (i === 2 || i === 6)) {
+          const side: -1 | 1 = i === 2 ? -1 : 1;
+          const r = hash(Math.round(-pt.pos.z) * 13 + side * 7);
+          const d = 1.9 + r * 4.5;
+          const sx = pos.x + flatRight.x * side * (halfTotal + 0.04 + d);
+          const sz = pos.z + flatRight.z * side * (halfTotal + 0.04 + d);
+          const sy = sampleContinuousTerrainY(sx, sz, pos.y, d, side, pt.landmarkHint);
+          const shrub = cloneProp('shrub_02', 0.85 + r * 0.7);
+          if (shrub) {
+            shrub.position.set(sx, sy + (shrub.userData.yOffset as number) - 0.14, sz);
+            shrub.rotation.y = r * Math.PI * 2;
+            grp.add(shrub);
           }
         }
         // Real CC0 wooden_lantern_01 atop stone plinths along scenic spots
@@ -182,25 +196,22 @@ export function createPresetPropScatter(
           }
         }
       } else {
-        // chill-morning: real CC0 shrub_02 on coastal embankments + concrete_road_barrier_02 on overpass/transitions
-        if (weights.overpass < 0.35) {
-          for (const side of [-1, 1] as const) {
-            const r = hash(Math.round(-pt.pos.z) * 17 + side * 11);
-            if (r < 0.42) {
-              const d = 2.4 + r * 6.5;
-              const sx = pos.x + flatRight.x * side * (halfTotal + 0.04 + d);
-              const sz = pos.z + flatRight.z * side * (halfTotal + 0.04 + d);
-              const sy = sampleContinuousTerrainY(sx, sz, pos.y, d, side, pt.landmarkHint);
-              const shrub = cloneProp('shrub_02', 0.9 + r * 0.8);
-              if (shrub) {
-                shrub.position.set(sx, sy + (shrub.userData.yOffset as number) - 0.18, sz);
-                shrub.rotation.y = r * Math.PI * 2;
-                grp.add(shrub);
-              }
-            }
+        // chill-morning: sparse hero shrub_02_b accents + concrete_road_barrier_02 on overpass approaches
+        if (weights.overpass < 0.35 && (i === 2 || i === 6)) {
+          const side: -1 | 1 = i === 2 ? -1 : 1;
+          const r = hash(Math.round(-pt.pos.z) * 17 + side * 11);
+          const d = 2.4 + r * 6.5;
+          const sx = pos.x + flatRight.x * side * (halfTotal + 0.04 + d);
+          const sz = pos.z + flatRight.z * side * (halfTotal + 0.04 + d);
+          const sy = sampleContinuousTerrainY(sx, sz, pos.y, d, side, pt.landmarkHint);
+          const shrub = cloneProp('shrub_02', 0.9 + r * 0.8);
+          if (shrub) {
+            shrub.position.set(sx, sy + (shrub.userData.yOffset as number) - 0.18, sz);
+            shrub.rotation.y = r * Math.PI * 2;
+            grp.add(shrub);
           }
         }
-        if (weights.overpass > 0.35 && i % 4 === 0) {
+        if (weights.overpass > 0.35 && i === 4) {
           for (const side of [-1, 1] as const) {
             const barrier = cloneProp('concrete_road_barrier_02', 0.95);
             if (barrier) {
