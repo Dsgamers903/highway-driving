@@ -18,7 +18,7 @@ export function detectSurface(location: TrackLocation): SurfaceType {
 export function resolveCollision(state: SimulationState, config: VehiclePhysicsConfig, track: TrackGenerator): TrackLocation {
   let location = track.locate(state.x, state.z);
   for (let iteration = 0; iteration < 3; iteration++) {
-    const limit = location.point.roadWidth / 2;
+    const limit = location.point.roadWidth / 2 + location.point.shoulderWidth + 0.14 - config.halfWidth;
     if (Math.abs(location.offset) <= limit - CONTACT_SKIN) break;
     const side = Math.sign(location.offset);
     const tangent = location.point.tangent;

@@ -170,7 +170,8 @@ for (const speed of [0.1, 1, 5, 69 / 3.6, 50, 70]) {
     };
     const heading = state.heading;
     const contact = resolveCollision(state, carConfig, track);
-    assert(Math.abs(contact.offset) <= contact.point.roadWidth / 2 &&
+    const railLimit = contact.point.roadWidth / 2 + contact.point.shoulderWidth + 0.14 - carConfig.halfWidth;
+    assert(Math.abs(contact.offset) <= railLimit + 1e-6 &&
       state.heading === heading && Math.hypot(state.speed, state.lateralSpeed) <= speed + 1e-8 &&
       [state.x, state.y, state.z, state.speed, state.lateralSpeed, state.yawRate].every(Number.isFinite),
       `Rail boundary failed at ${speed * 3.6} km/h, side ${side}`);
@@ -220,7 +221,8 @@ for (let i = 0; i < 360; i++) {
   const velocity = Math.hypot(sustained.speed, sustained.lateralSpeed);
   const before = track.locate(sustained.x, sustained.z);
   const limit = before.point.roadWidth / 2 + before.point.shoulderWidth + 0.14 - carConfig.halfWidth;
-  if (Math.abs(before.offset) > limit) contacts++;
+  // The rail resolver parks the car at limit - CONTACT_SKIN (0.025 m), so touching the rail is within that skin.
+  if (Math.abs(before.offset) >= limit - 0.03) contacts++;
   const after = resolveCollision(sustained, carConfig, track);
   assert(sustained.heading === heading && Math.hypot(sustained.speed, sustained.lateralSpeed) <= velocity + 1e-8 &&
     [sustained.x, sustained.y, sustained.z, sustained.speed, sustained.lateralSpeed, sustained.yawRate].every(Number.isFinite) &&
