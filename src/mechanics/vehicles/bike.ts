@@ -7,7 +7,7 @@ import type { VehicleTuning } from './shared';
 
 export const bikeConfig = BIKE_PHYSICS_CONFIG;
 const tuning: VehicleTuning = {
-  grip: 1.04, handbrakeGrip: 0.62,
+  grip: 1.18, handbrakeGrip: 0.62,
   suspensionRate: 125, suspensionDamping: 19, bike: true,
 };
 

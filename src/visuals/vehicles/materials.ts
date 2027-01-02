@@ -40,6 +40,87 @@ function createMetallicFlakeNormalMap(size = 256): THREE.CanvasTexture {
   return tex;
 }
 
+function createTyreTreadTextures(size = 256): { map: THREE.CanvasTexture; normalMap: THREE.CanvasTexture } {
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d')!;
+  ctx.fillStyle = '#15171a';
+  ctx.fillRect(0, 0, size, size);
+
+  const normal = document.createElement('canvas');
+  normal.width = size;
+  normal.height = size;
+  const nctx = normal.getContext('2d')!;
+  nctx.fillStyle = 'rgb(128,128,255)';
+  nctx.fillRect(0, 0, size, size);
+
+  // Directional tread blocks with sipes and shoulder ribs.
+  for (let y = 0; y < size; y += 16) {
+    const offset = ((y / 16) % 2) * 8;
+    for (let x = -16; x < size; x += 32) {
+      const bx = x + offset;
+      const dark = ctx.createLinearGradient(bx, y, bx + 28, y + 14);
+      dark.addColorStop(0, '#1c1f23');
+      dark.addColorStop(0.5, '#262a2f');
+      dark.addColorStop(1, '#101215');
+      ctx.fillStyle = dark;
+      ctx.fillRect(bx + 1, y + 1, 29, 13);
+      // Groove shading + normal tilt around each block edge.
+      ctx.fillStyle = '#08090a';
+      ctx.fillRect(bx, y + 14, 32, 2);
+      nctx.fillStyle = 'rgb(150,128,240)';
+      nctx.fillRect(bx, y, 2, 15);
+      nctx.fillStyle = 'rgb(106,128,240)';
+      nctx.fillRect(bx + 29, y, 2, 15);
+      nctx.fillStyle = 'rgb(128,128,205)';
+      nctx.fillRect(bx + 1, y + 13, 28, 2);
+    }
+  }
+  // Fine rubber grain speckle.
+  for (let i = 0; i < 1800; i += 1) {
+    const x = (i * 151 + 37) % size;
+    const y = (i * 89 + 71) % size;
+    ctx.fillStyle = i % 2 ? 'rgba(255,255,255,0.035)' : 'rgba(0,0,0,0.18)';
+    ctx.fillRect(x, y, 2, 2);
+  }
+
+  const map = new THREE.CanvasTexture(canvas);
+  map.wrapS = THREE.RepeatWrapping;
+  map.wrapT = THREE.RepeatWrapping;
+  map.repeat.set(5, 5);
+  map.colorSpace = THREE.SRGBColorSpace;
+  const normalMap = new THREE.CanvasTexture(normal);
+  normalMap.wrapS = THREE.RepeatWrapping;
+  normalMap.wrapT = THREE.RepeatWrapping;
+  normalMap.repeat.set(5, 5);
+  normalMap.colorSpace = THREE.NoColorSpace;
+  return { map, normalMap };
+}
+
+function createCarbonNormalMap(size = 128): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d')!;
+  ctx.fillStyle = 'rgb(128,128,255)';
+  ctx.fillRect(0, 0, size, size);
+  const cell = 8;
+  for (let y = 0; y < size; y += cell) {
+    for (let x = 0; x < size; x += cell) {
+      const alt = ((x / cell) + (y / cell)) % 2 === 0;
+      ctx.fillStyle = alt ? 'rgb(160,128,235)' : 'rgb(128,156,235)';
+      ctx.fillRect(x + 1, y + 1, cell - 2, cell - 2);
+    }
+  }
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.repeat.set(12, 12);
+  tex.colorSpace = THREE.NoColorSpace;
+  return tex;
+}
+
 function createCarbonWeaveTexture(size = 128): THREE.CanvasTexture {
   const canvas = document.createElement('canvas');
   canvas.width = size;
@@ -94,6 +175,9 @@ export function createAutomotiveMaterials(
   const flakeNormal = createMetallicFlakeNormalMap();
   const carbonMap = createCarbonWeaveTexture();
 
+  const carbonNormal = createCarbonNormalMap();
+  const tyreTextures = createTyreTreadTextures();
+
   // Clearcoat Metallic Flake automotive paint
   const paint = new THREE.MeshPhysicalMaterial({
     color: new THREE.Color(primaryHex),
@@ -132,9 +216,11 @@ export function createAutomotiveMaterials(
 
   const carbon = new THREE.MeshStandardMaterial({
     map: carbonMap,
+    normalMap: carbonNormal,
+    normalScale: new THREE.Vector2(0.55, 0.55),
     color: '#d8dee6',
-    roughness: 0.42,
-    metalness: 0.32,
+    roughness: 0.38,
+    metalness: 0.34,
   });
 
   const darkTrim = new THREE.MeshStandardMaterial({
@@ -177,8 +263,11 @@ export function createAutomotiveMaterials(
   });
 
   const tire = new THREE.MeshStandardMaterial({
-    color: '#17191c',
-    roughness: 0.88,
+    map: tyreTextures.map,
+    normalMap: tyreTextures.normalMap,
+    normalScale: new THREE.Vector2(0.9, 0.9),
+    color: '#b9bcc2',
+    roughness: 0.84,
     metalness: 0.04,
   });
 
@@ -244,8 +333,13 @@ export function createAutomotiveMaterials(
       chrome.envMap = envMap;
       alloyRim.envMap = envMap;
       goldAnodized.envMap = envMap;
+      carbon.envMap = envMap;
+      darkTrim.envMap = envMap;
+      brakeDisc.envMap = envMap;
+      caliper.envMap = envMap;
       paint.needsUpdate = true;
       glass.needsUpdate = true;
+      carbon.needsUpdate = true;
     },
     setBraking(isBraking: boolean): void {
       taillight.emissiveIntensity = isBraking ? 2.4 : 0.55;
@@ -253,6 +347,9 @@ export function createAutomotiveMaterials(
     dispose(): void {
       flakeNormal.dispose();
       carbonMap.dispose();
+      carbonNormal.dispose();
+      tyreTextures.map.dispose();
+      tyreTextures.normalMap.dispose();
       for (const m of allMaterials) m.dispose();
     },
   };

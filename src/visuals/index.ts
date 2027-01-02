@@ -21,6 +21,7 @@ import {
   type VisualsHandle,
 } from './types';
 import { createVehicleVisualManager } from './vehicles';
+import { createVehicleParticles } from './particles/vehicleParticles';
 import { createWorldVisualManager } from './world';
 
 export type {
@@ -62,6 +63,7 @@ export function init(
   const world = createWorldVisualManager(scene);
   cameraRig.setTerrainHeightSampler((wx, wz) => world.sampleTerrainHeightAt(wx, wz));
   const vehicles = createVehicleVisualManager(scene);
+  const vehicleParticles = createVehicleParticles(scene);
 
   let activePresetId: PresetId = 'chill-morning';
   let activePresetRuntime: ActivePresetRuntime = getVisualPreset(activePresetId).apply(
@@ -137,6 +139,7 @@ export function init(
       activePresetRuntime.envMap,
     );
 
+    vehicleParticles.update(telemetry, safeDt, cameraRig.camera, pipeline.renderer, graphicsConfig.enableSoftParticles);
     cameraRig.update(telemetry, safeDt);
 
     playerPos.set(telemetry.position.x, telemetry.position.y, telemetry.position.z);
@@ -153,6 +156,7 @@ export function init(
     cameraRig.detachControls();
     activePresetRuntime.dispose();
     vehicles.dispose();
+    vehicleParticles.dispose();
     world.dispose();
     pipeline.dispose();
     if (canvas.parentElement === containerElement) {

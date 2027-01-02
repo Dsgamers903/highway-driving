@@ -25,6 +25,7 @@ function transmission(state: SimulationState, config: VehiclePhysicsConfig, thro
   if (state.speed < 0) gear = 1;
   else if (gear < 6 && speedRatio > thresholds[gear - 1] + 0.015) gear++;
   else if (gear > 1 && speedRatio < thresholds[gear - 2] - 0.025) gear--;
+  if (gear !== state.gear) state.shiftTimer = 0.16;
   state.gear = gear;
   const lower = gear === 1 ? 0 : thresholds[gear - 2];
   const upper = gear === 6 ? 1 : thresholds[gear - 1];
@@ -75,6 +76,9 @@ export function stepDynamics(
   const grip = state.surfaceGrip;
   const resistance = state.surfaceResistance;
   const gearTorque = transmission(state, config, throttle, dt);
+  const shiftTimer = state.shiftTimer ?? 0;
+  const shiftCut = shiftTimer > 0 ? 0.28 : 1;
+  state.shiftTimer = Math.max(0, shiftTimer - dt);
   const speedRatio = clamp(Math.abs(state.speed) / config.maxSpeed, 0, 1);
   let acceleration = 0;
   state.isBraking = brake > 0.05 || input.handbrake;
@@ -87,9 +91,9 @@ export function stepDynamics(
   } else if (throttle > 0) {
     const torqueCurve = 0.9 + 0.1 * Math.sin(Math.PI * state.rpm);
     acceleration = state.speed < -0.15 ? config.brakeDeceleration * throttle
-      : config.acceleration * throttle * (1 - 0.55 * speedRatio) *
-        (0.85 + 0.15 * gearTorque) * torqueCurve * Math.sqrt(grip) *
-        (1 + 0.65 * state.boostLevel) - 0.0012 * state.speed * Math.abs(state.speed);
+      : config.acceleration * throttle * (1 - 0.72 * speedRatio ** 1.35) *
+        (0.85 + 0.15 * gearTorque) * torqueCurve * Math.sqrt(grip) * shiftCut *
+        (1 + 0.95 * state.boostLevel) - 0.0012 * state.speed * Math.abs(state.speed);
   } else {
     const engineBraking = Math.abs(state.speed) > 1 ? 0.7 * state.rpm / Math.max(1, state.gear * 0.45) : 0;
     const drag = (config.coastDrag * 0.65 + 0.0012 * state.speed ** 2 + engineBraking) * resistance;
@@ -111,8 +115,21 @@ export function stepDynamics(
   state.speed = clamp(nextSpeed, -config.maxReverseSpeed, config.maxSpeed * BOOST_SPEED_MULTIPLIER);
   state.longitudinalG = clamp((state.speed - oldSpeed) / dt / G, -3, 3);
 
-  const sensitivity = 1 / (1 + (Math.abs(state.speed) / 12) ** 2);
-  const commandedSteer = steer * config.maxSteerAngle * sensitivity;
+  const absSpeed = Math.abs(state.speed);
+  let maxSteerAtSpeed = config.maxSteerAngle / (1 + (absSpeed / 8) ** 2);
+  if (tuning.bike) {
+    // Grip-limited steering lock: full input asks for about 1G of lateral grip at
+    // speed, and full lock is kept only at low speed. This gives a natural turn
+    // radius at every speed instead of maxing out and snapping the lean.
+    const lateralLimit = tuning.grip * grip * G * 0.95;
+    const gripSteer = Math.atan((lateralLimit * config.wheelbase) / Math.max(9, absSpeed * absSpeed));
+    const blend = clamp((absSpeed - 3) / 8, 0, 1);
+    maxSteerAtSpeed = Math.min(
+      config.maxSteerAngle,
+      config.maxSteerAngle * (1 - blend) + Math.min(config.maxSteerAngle, gripSteer) * blend,
+    );
+  }
+  const commandedSteer = steer * maxSteerAtSpeed;
   const intendedLateralG = state.speed ** 2 * Math.tan(commandedSteer) / config.wheelbase / G;
   const intendedLean = clamp(Math.atan(intendedLateralG), -Math.PI / 4, Math.PI / 4);
   // Briefly steer against the requested lean while a moving bike rolls into a turn.
@@ -160,7 +177,7 @@ export function stepDynamics(
     ? clamp(intendedLean * 0.85 + Math.atan(state.lateralG) * 0.15, -leanLimit, leanLimit) *
       standstillLeanScale * standstillLeanScale
     : clamp(state.lateralG * leanLimit, -leanLimit, leanLimit);
-  state.leanAngle = approach(state.leanAngle, leanTarget, tuning.bike ? 9 + 3 * (1 - standstillLeanScale) : 7, dt);
+  state.leanAngle = approach(state.leanAngle, leanTarget, tuning.bike ? 6.5 + 2.5 * (1 - standstillLeanScale) : 7, dt);
   const pitchTarget = clamp(state.longitudinalG * (tuning.bike ? 0.035 : 0.022), -0.065, tuning.bike ? 0.07 : 0.045);
   state.pitchAngle = approach(state.pitchAngle, pitchTarget, 8, dt);
   updateSuspension(state, tuning, dt);

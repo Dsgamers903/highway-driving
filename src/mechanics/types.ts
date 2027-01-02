@@ -47,6 +47,7 @@ export interface SimulationState extends VehicleState {
   frontSlip: number;
   rearSlip: number;
   boostLevel: number;
+  shiftTimer?: number;
   lateralSpeed: number;
   yawRate: number;
   rpm: number;

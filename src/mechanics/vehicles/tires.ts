@@ -37,6 +37,10 @@ export function stepCarTires(state: SimulationState, wheelbase: number, grip: nu
       grip * (handbrake ? handbrakeGrip : 1), state.longitudinalG * (handbrake ? 1.5 : 1.15));
     lateral = front + rear;
     state.lateralSpeed += lateral * substep;
+    // Self-aligning stability: turn the nose toward the direction of travel so a
+    // rail scrape or slide settles instead of spinning the car around.
+    const sideslip = Math.atan2(state.lateralSpeed, Math.max(3, Math.abs(state.speed)));
+    state.yawRate = clamp(state.yawRate - sideslip * 1.8 * substep, -4, 4);
     state.yawRate = clamp((state.yawRate + (-front * lf + rear * lr) / inertiaPerMass * substep) *
       Math.exp(-YAW_DAMPING * substep), -4, 4);
     // Rotate velocity into the new body frame without creating kinetic energy.

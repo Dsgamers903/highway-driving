@@ -50,10 +50,8 @@ export function resolveCollision(state: SimulationState, config: VehiclePhysicsC
     location = track.locate(state.x, state.z);
   }
   state.y = location.point.pos.y - location.offset * Math.tan(location.point.bankAngle);
-  // The outer tyre can reach the shoulder while the center remains bounded.
-  state.surfaceType = detectSurface({
-    ...location,
-    offset: Math.sign(location.offset) * (Math.abs(location.offset) + config.halfWidth),
-  });
+  // Classify from the road frame. The rail sits at the outer edge of the shoulder,
+  // so a car in contact with the rail must keep shoulder grip, not drop to offroad.
+  state.surfaceType = detectSurface(location);
   return location;
 }

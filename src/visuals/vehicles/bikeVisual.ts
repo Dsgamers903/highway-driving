@@ -333,24 +333,38 @@ export function createBikeVisual(): VehicleVisualInstance {
           obj.receiveShadow = true;
           const m = obj.material;
           if (m instanceof THREE.MeshStandardMaterial) {
-            if (m.name.includes('bike_paint')) {
+            const matName = m.name;
+            if (matName.includes('bike_paint')) {
               const phys = new THREE.MeshPhysicalMaterial({
                 color: m.color,
-                metalness: 0.74,
+                metalness: 0.7,
                 roughness: 0.22,
                 clearcoat: 1.0,
                 clearcoatRoughness: 0.05,
                 normalMap: mats.paint.normalMap,
-                normalScale: new THREE.Vector2(0.16, 0.16),
+                normalScale: new THREE.Vector2(0.32, 0.32),
                 envMap: mats.paint.envMap,
-                envMapIntensity: 1.4,
+                envMapIntensity: 1.45,
               });
               obj.material = phys;
               glbEnvMats.push(phys);
-            } else if (m.name.includes('bike_taillight') || obj.name.includes('lights_brake')) {
-              m.emissive.set('#ff1c24');
-              m.emissiveIntensity = 0.65;
-              glbBrakeMats.push(m);
+            } else if (matName.includes('bike_carbon')) {
+              obj.material = mats.carbon;
+            } else if (matName.includes('bike_dark')) {
+              obj.material = mats.darkTrim;
+            } else if (matName.includes('bike_glass')) {
+              obj.material = mats.glass;
+            } else if (matName.includes('bike_frame')) {
+              obj.material = mats.alloyRim;
+            } else if (matName.includes('bike_gold')) {
+              obj.material = mats.goldAnodized;
+            } else if (matName.includes('bike_tire')) {
+              obj.material = mats.tire;
+            } else if (matName.includes('bike_headlight')) {
+              obj.material = mats.headlight;
+            } else if (matName.includes('bike_taillight') || obj.name.includes('lights_brake')) {
+              obj.material = mats.taillight;
+              glbBrakeMats.push(mats.taillight);
             }
           }
         }

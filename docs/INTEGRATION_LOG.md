@@ -113,6 +113,30 @@ Checked in the local browser at http://127.0.0.1:5173/:
 
 ---
 
+## 2027-01-02 — Handling, speed feel, particle effects and model textures
+
+User reported: car spun and glitched at ~10 s after a guardrail hit while holding `W`, bike steering stiff and glitchy, speed meter jumped too fast, no proper particles, plain model textures.
+
+### Mechanics (`src/mechanics/`)
+- `vehicles/config.ts`: car launch acceleration 15 → 8 m/s², bike 21 → 11.5 m/s². Acceleration now falls off with speed (`1 - 0.72 * ratio^1.35`). Car 0–100 km/h now takes about 5–6 s instead of about 2 s.
+- `vehicles/shared.ts`: added a 0.16 s torque cut on each gear change (`shiftTimer`), speed-sensitive car steering denominator 12 → 8, and grip-limited bike steering lock so full input asks for about 1G at speed instead of maxing out the lean. Bike grip 1.04 → 1.18, smoother lean rate.
+- `vehicles/tires.ts`: added a self-aligning yaw term that turns the nose toward the direction of travel; this stops a rail scrape from rotating into a spin.
+- `collision.ts`: surface type is now read from the road frame offset. A car touching the rail stays on shoulder grip instead of dropping to offroad grip.
+- `types.ts`: optional `shiftTimer` field.
+- Root cause of the 10 s spin (reproduced headless): a shallow rail contact with no steering left the car at an angle while the collision forced velocity along the rail. Offroad grip plus a neutral tyre balance let the slip grow until the car rotated 180°. With the fixes, 4°/10°/15°/40° rail contacts settle back onto the road instead of spinning.
+
+### Visuals (`src/visuals/`)
+- New `particles/vehicleParticles.ts`: pooled GPU point-sprite system with soft textures — tyre smoke on drift/hard braking, dust on shoulder/off-road, additive sparks on rail scrape. Wired into `index.ts`, disabled by `enableSoftParticles`, disposed on shutdown.
+- `vehicles/materials.ts`: added procedural tyre tread map + normal map, carbon-weave normal map, and env-map updates for more materials.
+- `vehicles/carVisual.ts`, `bikeVisual.ts`: GLB materials now map to the shared PBR library (paint with flake, carbon, tyres, chrome, rims, gold forks, lights), so the car and bike models get real material detail.
+
+### Checks
+- `node /tmp/testPhysics.mjs`: passed. 600-frame peak 101.3 km/h; high-speed run peak 182.4 km/h, 330 bank / 941 grade samples, 360 sustained rail contacts; car flat top speed 164.4 km/h normal / 192.6 boost, bike 193.3 / 231.5; 1 s boost ratio 1.57x.
+- `npm run build`: passed.
+- Browser: page reloads with no console errors. Live driving could not be re-tested because the browser tab paused while hidden; screenshots after the change were limited to the first frame.
+
+---
+
 ## Notes for next agents
 
 - `main` is 8 commits ahead of `origin/main`. Not pushed.

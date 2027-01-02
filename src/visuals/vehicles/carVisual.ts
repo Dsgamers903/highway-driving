@@ -335,21 +335,22 @@ export function createCarVisual(): VehicleVisualInstance {
           obj.receiveShadow = true;
           const m = obj.material;
           if (m instanceof THREE.MeshStandardMaterial) {
-            if (m.name.includes('car_paint')) {
+            const matName = m.name;
+            if (matName.includes('car_paint')) {
               const phys = new THREE.MeshPhysicalMaterial({
                 color: new THREE.Color('#a61b20'),
-                metalness: 0.44,
-                roughness: 0.28,
+                metalness: 0.62,
+                roughness: 0.24,
                 clearcoat: 1.0,
-                clearcoatRoughness: 0.06,
+                clearcoatRoughness: 0.05,
                 normalMap: mats.paint.normalMap,
-                normalScale: new THREE.Vector2(0.14, 0.14),
+                normalScale: new THREE.Vector2(0.32, 0.32),
                 envMap: mats.paint.envMap,
-                envMapIntensity: 0.85,
+                envMapIntensity: 1.15,
               });
               obj.material = phys;
               glbEnvMats.push(phys);
-            } else if (m.name.includes('car_glass')) {
+            } else if (matName.includes('car_glass')) {
               const glass = new THREE.MeshPhysicalMaterial({
                 color: new THREE.Color('#101d28'),
                 metalness: 0.1,
@@ -363,13 +364,21 @@ export function createCarVisual(): VehicleVisualInstance {
               });
               obj.material = glass;
               glbEnvMats.push(glass);
-            } else if (m.name.includes('car_taillight') || obj.name.includes('lights_brake')) {
-              m.emissive.set('#ff1c24');
-              m.emissiveIntensity = 0.65;
-              glbBrakeMats.push(m);
-            } else if (m.name.includes('car_chrome') || m.name.includes('car_rim')) {
-              m.envMap = mats.chrome.envMap;
-              m.envMapIntensity = 1.35;
+            } else if (matName.includes('car_carbon')) {
+              obj.material = mats.carbon;
+            } else if (matName.includes('car_tire')) {
+              obj.material = mats.tire;
+            } else if (matName.includes('car_trim')) {
+              obj.material = mats.darkTrim;
+            } else if (matName.includes('car_chrome')) {
+              obj.material = mats.chrome;
+            } else if (matName.includes('car_rim')) {
+              obj.material = mats.alloyRim;
+            } else if (matName.includes('car_headlight')) {
+              obj.material = mats.headlight;
+            } else if (matName.includes('car_taillight') || obj.name.includes('lights_brake')) {
+              obj.material = mats.taillight;
+              glbBrakeMats.push(mats.taillight);
             }
           }
         }
