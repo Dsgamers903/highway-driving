@@ -101,6 +101,18 @@ All 5 extra commits were separate patches (`git cherry` marked each as `+`). Non
 
 ---
 
+## 2027-01-02 — Browser check of merged build
+
+Dev server: `npm run dev -- --host 127.0.0.1 --port 5173` (Vite 6.4.6, answered HTTP 200).
+Checked in the local browser at http://127.0.0.1:5173/:
+- `chill-morning` — road, sky, pines, guardrails and the car render.
+- `night-dystopian` — neon highway signs, city buildings, wet road reflections and the car render.
+- `japanese-spring` — cherry trees, utility poles, torii gate, guardrails and the car render.
+- Guardrail contact: held `W` to 177 km/h, the car drifted onto the shoulder and stopped against the left guardrail, then steered right back across and stopped against the right guardrail with its wheels on the shoulder. The car reached the visible rail, not an invisible wall at the asphalt edge. HUD speed and distance updated; no console errors and sampled asset requests returned 200.
+- Not checked: bike, other vehicle presets, long play session, frame rate.
+
+---
+
 ## Notes for next agents
 
 - `main` is 8 commits ahead of `origin/main`. Not pushed.
