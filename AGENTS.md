@@ -30,6 +30,9 @@ Bike/car highway driving prototype. Stack: **Vite + TypeScript + Three.js ^0.174
 | **Mechanics (Codex)** | Simulation / physics | `src/mechanics/index.js` | All sim state, vehicle physics, track chunks | `init, step(dt), getTelemetry(), getActiveTrackChunks(), setVehicleType('car'\|'bike')` |
 | **Visuals (Antigravity)** | Rendering | `src/visuals/index.js` | Three.js scene, camera, environment, HUD sync | `init(containerEl, initialTrackChunks), render(visuals, telemetry, dt), setPreset, updateGraphicsConfig, syncTrackChunks` |
 
+## Integration log
+`docs/INTEGRATION_LOG.md` — dated record of merge work, conflict decisions, checks run and their results.
+
 ## Contract boundary (READ-ONLY)
 `src/shared/contracts.js` is the **read-only contract** between Mechanics and Visuals. Do not edit it without updating both agents. It defines:
 - `createEmptyTelemetry()` — exact telemetry shape Mechanics outputs every frame, Visuals consumes.
@@ -51,7 +54,21 @@ The existing prototype in `src/` is a working reference. Agents should reuse its
 ## Branch layout
 - `main` — integrated bridge (`src/main.js`) with M1.5 mechanics + all three visual presets (`chill-morning`, `night-dystopian`, `japanese-spring`) and reference docs/skills.
 - `feat/mechanics` — Mechanics agent work (`src/mechanics/`).
+- `feat/mechanics-m3` — combined Mechanics work (handling + m2, merged into `main`).
 - `feat/visuals` — Visuals agent work (`src/visuals/` + `public/assets/`).
+- `feat/visuals-m4` — Visuals m4 fixes, merged into `main`.
+
+## Full-stack Integrator (Buffly, temporary)
+
+**Role:** Temporary full-stack agent for this project. Owns merge integration, conflict resolution between Mechanics and Visuals, and keeping the build and headless physics test green on `main`.
+
+**Scope:** May read and edit any folder in the repo during integration, including `src/mechanics/`, `src/visuals/`, `src/shared/contracts.js` (only with both agents' intent respected), and docs. Does not add game features on its own.
+
+**Rules:**
+- Merge only after checking `npm run build` and the `src/mechanics/testPhysics.ts` harness.
+- Never weaken a test to hide a failure. If two branches conflict on behaviour, pick the option that matches the shared world (e.g. guardrail at road edge + shoulder, as drawn by Visuals) and record the decision.
+- Do not push, reset or delete branches without the user asking.
+- Record every integration change and decision in `docs/INTEGRATION_LOG.md`.
 
 ## Visual Artist (Antigravity) — Detailed scope & rules
 
