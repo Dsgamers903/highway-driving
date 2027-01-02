@@ -45,9 +45,38 @@ export class MechanicsEngine {
   private previous = copyState(this.current);
   private accumulator = 0;
   private stuckTime = 0;
+  private profiling = false;
+  private profileSteps = 0;
+  private profileTotalMs = 0;
+  private profileMaxMs = 0;
 
   constructor() {
     this.track.update(this.current.z);
+  }
+
+  /** Opt-in timing of complete fixed ticks, including track and collision work. */
+  startStepProfile(): void {
+    this.profileSteps = 0;
+    this.profileTotalMs = 0;
+    this.profileMaxMs = 0;
+    this.profiling = true;
+  }
+
+  stopStepProfile(): { steps: number; averageMs: number; maxMs: number } {
+    this.profiling = false;
+    return {
+      steps: this.profileSteps,
+      averageMs: this.profileSteps ? this.profileTotalMs / this.profileSteps : 0,
+      maxMs: this.profileMaxMs,
+    };
+  }
+
+  private recordStep(start: number): void {
+    if (!this.profiling) return;
+    const elapsed = performance.now() - start;
+    this.profileSteps++;
+    this.profileTotalMs += elapsed;
+    this.profileMaxMs = Math.max(this.profileMaxMs, elapsed);
   }
 
   setVehicleType(vehicle: VehicleId): void {
@@ -90,6 +119,7 @@ export class MechanicsEngine {
     };
     this.accumulator += Math.min(dt, 0.25);
     while (this.accumulator + 1e-10 >= PHYSICS_STEP) {
+      const started = this.profiling ? performance.now() : 0;
       this.previous = copyState(this.current);
       const location = this.track.locate(this.current.x, this.current.z);
       const advance = this.vehicle === 'car' ? stepCar : stepBike;
@@ -108,10 +138,12 @@ export class MechanicsEngine {
       if (!finite || this.stuckTime > 4) {
         const s = Number.isFinite(this.previous.z) ? -this.previous.z : 4;
         this.reset(s);
+        this.recordStep(started);
         return;
       }
       this.track.update(this.current.z);
       this.accumulator = Math.max(0, this.accumulator - PHYSICS_STEP);
+      this.recordStep(started);
     }
   }
 

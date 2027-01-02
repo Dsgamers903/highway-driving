@@ -3,6 +3,7 @@ import { idleInput, applyDeadzone } from './input';
 import type { DriverInput } from './input';
 import { detectSurface, resolveCollision } from './collision';
 import { carConfig } from './vehicles/car';
+import { bikeConfig } from './vehicles/bike';
 import { CHUNK_LENGTH, generateChunk, sampleTrack, TrackGenerator } from './trackGenerator';
 import type { SimulationState } from './types';
 import { stepCar } from './vehicles/car';
@@ -182,6 +183,35 @@ for (let i = 0; i < 120; i++) {
 assert(track.locate(scrape.x, scrape.z).offset < point.roadWidth / 2,
   `Vehicle could not steer away: offset ${track.locate(scrape.x, scrape.z).offset}, speed ${scrape.speed}`);
 
+// Hold a shallow line into the rail on a curved section, then steer back to safety.
+const sustained = impact(15);
+let contacts = 0;
+for (let i = 0; i < 360; i++) {
+  const loc = track.locate(sustained.x, sustained.z);
+  const roadYaw = Math.atan2(-loc.point.tangent.x, -loc.point.tangent.z);
+  const error = Math.atan2(Math.sin(roadYaw - 0.20 - sustained.heading), Math.cos(roadYaw - 0.20 - sustained.heading));
+  stepCar(sustained, { ...idleInput(), throttle: 0.45, steer: Math.max(-1, Math.min(1, error * 2 - sustained.yawRate * 0.3)) }, loc, 1 / 60);
+  const heading = sustained.heading;
+  const velocity = Math.hypot(sustained.speed, sustained.lateralSpeed);
+  const before = track.locate(sustained.x, sustained.z);
+  const limit = before.point.roadWidth / 2 + before.point.shoulderWidth + 0.14 - carConfig.halfWidth;
+  if (Math.abs(before.offset) > limit) contacts++;
+  const after = resolveCollision(sustained, carConfig, track);
+  assert(sustained.heading === heading && Math.hypot(sustained.speed, sustained.lateralSpeed) <= velocity + 1e-8 &&
+    [sustained.x, sustained.y, sustained.z, sustained.speed, sustained.lateralSpeed, sustained.yawRate].every(Number.isFinite) &&
+    Math.hypot(sustained.speed, sustained.lateralSpeed) < 80 &&
+    Math.abs(after.offset) <= after.point.roadWidth / 2 + after.point.shoulderWidth + 0.14,
+    `Sustained rail instability at ${i}`);
+}
+assert(contacts > 30, `Insufficient sustained rail contact: ${contacts}`);
+for (let i = 0; i < 180; i++) {
+  const loc = track.locate(sustained.x, sustained.z);
+  stepCar(sustained, { ...idleInput(), throttle: 0.4, steer: 0.8 }, loc, 1 / 60);
+  resolveCollision(sustained, carConfig, track);
+}
+assert(Math.abs(track.locate(sustained.x, sustained.z).offset) < point.roadWidth / 2,
+  'Vehicle failed to recover from sustained contact');
+
 // Verify suspension load transfer, shifting, drift and surface-dependent resistance.
 const flatLocation = { ...atOffset(0), point: { ...point, tangent: { ...point.tangent, y: 0 } } };
 const freshState = (): SimulationState => ({
@@ -190,6 +220,34 @@ const freshState = (): SimulationState => ({
   suspensionCompression: [0.35, 0.35, 0.35, 0.35], suspensionVelocity: [0, 0, 0, 0],
   surfaceType: 'asphalt',
 });
+// Reverse is entered with the brake at rest. Throttle brakes reverse motion before driving forward.
+for (const [advance, config, wheels] of [[stepCar, carConfig, 4], [stepBike, bikeConfig, 2]] as const) {
+  const reversing = freshState();
+  reversing.speed = 0;
+  reversing.suspensionCompression = Array<number>(wheels).fill(0.35);
+  reversing.suspensionVelocity = Array<number>(wheels).fill(0);
+  for (let i = 0; i < 600; i++) advance(reversing, { ...idleInput(), brake: 1 }, flatLocation, 1 / 60);
+  assert(Math.abs(reversing.speed + config.maxReverseSpeed) < 1e-6 && reversing.gear === 1, 'Reverse speed cap failed');
+  const reverseStart = reversing.speed;
+  advance(reversing, straight, flatLocation, 1 / 60);
+  assert(Math.abs(reversing.speed - reverseStart - config.brakeDeceleration / 60) < 1e-6, 'Reverse braking failed');
+  for (let i = 0; i < 120; i++) advance(reversing, straight, flatLocation, 1 / 60);
+  assert(reversing.speed > 0 && Number.isFinite(reversing.rpm), 'Reverse to forward transition failed');
+  const shifting = freshState();
+  shifting.speed = 0;
+  shifting.suspensionCompression = Array<number>(wheels).fill(0.35);
+  shifting.suspensionVelocity = Array<number>(wheels).fill(0);
+  let lastGear = 1, lastRpm = shifting.rpm, shifts = 0;
+  for (let i = 0; i < 1800; i++) {
+    advance(shifting, straight, flatLocation, 1 / 60);
+    assert(shifting.gear >= lastGear && shifting.gear <= lastGear + 1 &&
+      Math.abs(shifting.rpm - lastRpm) < 0.16, `Abrupt shift at ${i}`);
+    if (shifting.gear !== lastGear) shifts++;
+    lastGear = shifting.gear;
+    lastRpm = shifting.rpm;
+  }
+  assert(shifts === 5 && lastGear === 6, 'High-speed shifts failed');
+}
 const accelerating = freshState();
 for (let i = 0; i < 20; i++) stepCar(accelerating, straight, flatLocation, 1 / 60);
 assert(accelerating.suspensionCompression[2] > accelerating.suspensionCompression[0] &&
@@ -258,6 +316,28 @@ for (let i = 0; i < 1800; i++) {
 }
 assert(boostedBike.speed > normalBike.speed * 1.15 && boostedBike.speed * 3.6 < 280, 'Bike boost top speed failed');
 if (applyDeadzone(0.1) !== 0 || applyDeadzone(1) !== 1) throw new Error('Gamepad deadzone failed');
+
+// Exercise the integrated simulation at speed on the actual banked, graded spline.
+const highSpeed = new MechanicsEngine();
+let highPeak = 0, bankSamples = 0, gradeSamples = 0, previousZ = highSpeed.getTelemetry().position.z;
+for (let i = 0; i < 1500; i++) {
+  if (i >= 900 && i % 12 === 0) highSpeed.setVehicleType(i % 24 === 0 ? 'bike' : 'car');
+  highSpeed.step(1 / 60, { ...idleInput(), throttle: 1, boost: i < 900,
+    steer: i < 600 ? 0 : i < 900 ? 0.06 * Math.sin(i / 30) : (i % 4 < 2 ? 0.7 : -0.7),
+    brake: i >= 900 && i % 90 < 6 ? 0.7 : 0, handbrake: i >= 900 && i % 120 < 3 });
+  const t = highSpeed.getTelemetry();
+  const p = sampleTrack(-t.position.z);
+  if (Math.abs(p.bankAngle) > 0.04) bankSamples++;
+  if (Math.abs(p.tangent.y) > 0.03) gradeSamples++;
+  highPeak = Math.max(highPeak, t.speedKmh);
+  assert([...Object.values(t.position), ...Object.values(t.rotation), ...Object.values(t.gForce),
+    ...t.suspensionCompression, t.speedKmh, t.rpm, t.steerAngle, t.leanAngle].every(Number.isFinite) &&
+    t.speedKmh < 280 && Math.abs(t.position.z - previousZ) < 2 &&
+    t.suspensionCompression.length === (t.vehicleType === 'car' ? 4 : 2), `High-speed instability at ${i}`);
+  previousZ = t.position.z;
+}
+assert(highPeak > 150 && bankSamples > 0 && gradeSamples > 0, 'High-speed track coverage failed');
+console.log(`High-speed bank/grade and rapid-switch run: peak ${highPeak.toFixed(1)} km/h, ${bankSamples} bank and ${gradeSamples} grade samples; ${contacts} sustained rail contacts.`);
 console.log(`Physics passed 600 frames; peak speed ${maxSpeed.toFixed(1)} km/h.`);
 console.log(`Vehicle peaks: car ${peakByVehicle.car.toFixed(1)} km/h, bike ${peakByVehicle.bike.toFixed(1)} km/h. Regression checks passed.`);
 console.log(`Flat-road car top speed: normal ${(normal.speed * 3.6).toFixed(1)} km/h, boost ${(releaseSpeed * 3.6).toFixed(1)} km/h.`);
