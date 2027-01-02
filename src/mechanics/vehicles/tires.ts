@@ -5,12 +5,15 @@ const G = 9.81;
 const LOAD_SENSITIVITY = -0.10;
 const RELAXATION_LENGTH = 0.48;
 const YAW_DAMPING = 0.35;
+// Drive and brake force may use at most this share of grip, so sideways grip
+// stays available while the car is accelerating hard.
+const LONGITUDINAL_GRIP_LIMIT = 0.78;
 
 // A normalized, load-sensitive tyre curve. Forces are expressed per unit mass.
 function lateralForce(slip: number, load: number, nominal: number, grip: number, longitudinal: number): number {
   const mu = grip * Math.pow(clamp(load / nominal, 0.3, 2), LOAD_SENSITIVITY);
   const capacity = mu * G * load;
-  const longitudinalForce = Math.min(capacity * 0.98, Math.abs(longitudinal) * G * load);
+  const longitudinalForce = Math.min(capacity * LONGITUDINAL_GRIP_LIMIT, Math.abs(longitudinal) * G * load);
   const available = Math.sqrt(Math.max(0, capacity ** 2 - longitudinalForce ** 2));
   const shape = Math.sin(1.3 * Math.atan(7.5 * slip));
   return -available * shape;
@@ -40,7 +43,7 @@ export function stepCarTires(state: SimulationState, wheelbase: number, grip: nu
     // Self-aligning stability: turn the nose toward the direction of travel so a
     // rail scrape or slide settles instead of spinning the car around.
     const sideslip = Math.atan2(state.lateralSpeed, Math.max(3, Math.abs(state.speed)));
-    state.yawRate = clamp(state.yawRate - sideslip * 1.8 * substep, -4, 4);
+    state.yawRate = clamp(state.yawRate - sideslip * 4.5 * substep, -4, 4);
     state.yawRate = clamp((state.yawRate + (-front * lf + rear * lr) / inertiaPerMass * substep) *
       Math.exp(-YAW_DAMPING * substep), -4, 4);
     // Rotate velocity into the new body frame without creating kinetic energy.

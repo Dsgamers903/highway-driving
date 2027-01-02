@@ -144,3 +144,29 @@ User reported: car spun and glitched at ~10 s after a guardrail hit while holdin
 - Worktrees still exist for `feat/mechanics-handling`, `feat/mechanics-m2`, `feat/mechanics` and `feat/visuals-m4`.
 - The physics harness has no npm script. Run it with:
   `./node_modules/.bin/esbuild src/mechanics/testPhysics.ts --bundle --format=esm --platform=node --outfile=/tmp/testPhysics.mjs && node /tmp/testPhysics.mjs`
+
+---
+
+## Follow-up: remaining car spin under full throttle
+
+User reported the car spin glitch was still present. Headless tests with `W` only were stable at the start and at 3.6–4.08 km, so a random-input fuzz run (40 runs, random throttle, brake, steering, boost, handbrake) was used to find the remaining path.
+
+### Root cause
+- Spin reproduced on the shoulder at 50–150 km/h with the throttle held: the combined-slip formula in `vehicles/tires.ts` let drive force use up to 98% of tyre capacity, so under hard acceleration the rear tyres had almost no sideways grip left. Yaw from a rail scrape or road curve then kept growing instead of damping.
+- The self-aligning yaw term (sideslip × 1.8) was too weak to stop that yaw once the tyres were saturated.
+
+### Fix (`src/mechanics/vehicles/tires.ts`)
+- `LONGITUDINAL_GRIP_LIMIT = 0.78`: drive/brake force may use at most 78% of tyre capacity. At least about 60% of sideways grip stays available under full throttle.
+- Self-aligning yaw term 1.8 → 4.5, so a slide points the nose back along the direction of travel faster.
+- No change to top speed, boost, steering limits or the acceleration curve.
+
+### Checks after this fix
+- Physics harness: passed (exit 0). 600-frame peak 101.1 km/h; high-speed run 182.6 km/h, 367 bank / 913 grade samples, 360 sustained rail contacts; car top 164.4 km/h normal / 192.6 boost, bike 193.3 / 231.5; 1 s boost ratio 1.57x.
+- Fuzz test headless: 120 random runs × 20 s (random throttle, brake, steering, boost, handbrake, start points 0–4.5 km). Zero zero-steer spins above 60° heading error when no handbrake was used in the last 3 s. One spin followed a handbrake drift at 100 km/h, which is intended drift behaviour.
+- `W`-only runs from 3.6–4.08 km: worst heading error 9.7–14.1°, no spin, car stays on the shoulder and keeps moving.
+- `npm run build`: passed.
+
+### Texture research (researcher-web)
+- CC0 sources found on ambientCG: Paint 001 (paint), Fabric 004 (carbon weave), Rubber 003 (rubber), Metal 051 A (brushed alloy), Plastic 006 (dark trim), Metal 049 A (clean metal). Poly Haven: Asphalt Track (CC0).
+- No verified CC0 tyre tread/sidewall set or true chrome texture; no verified CC0 sport bike/GT coupe model. Kenney Racing Kit is CC0 but stylised.
+- Not integrated yet; current model materials are procedural.
