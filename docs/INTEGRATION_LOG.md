@@ -195,3 +195,19 @@ User asked to integrate the CC0 texture sources found by the research agent.
 - `npm run build`: passed.
 - Dev server serves the new texture files and the page loads with no console errors.
 - Visual look could not be checked in a screenshot: the preview tab is hidden, so the page is not drawn. User should reload and check car/bike close-up.
+
+---
+
+## Review of commits 1a68b0b and d955a3e
+
+### Mechanics (`1a68b0b`)
+- Reviewed `vehicles/tires.ts`: only two values changed (grip limit 0.78 and self-align 4.5) plus one constant and comment. Both are used and tested. No change.
+
+### Visuals (`d955a3e`) — simplified
+- Live check: headless Edge screenshots of the visuals preview page (car and bike, 3/4, side, wheel close-up, Chill Morning and Japanese Spring). Carbon weave on the car spoiler/splitter, brushed alloy rims and dark trim render correctly. The car red paint and bike blue paint look clean.
+- Removed `paint_001/normal.jpg` (1.5 MB). The visible GLB paint in `carVisual.ts` and `bikeVisual.ts` makes its own material and never used this map; the procedural flake normal is still used.
+- Removed `metal_049a` normal/roughness (0.6 MB). Chrome is mirror-like at roughness 0.12 and the marks were not visible on the small chrome parts.
+- Removed `plastic_006/normal.jpg` (0.7 MB). The trim keeps albedo + roughness only.
+- `materials.ts`: replaced the per-map callback helper with `loadVehicleMap(material, slot, file, repeat, options)`. Texture set is now 7 files, 2.8 MB (was 5.5 MB, 11 files).
+- `public/assets/CREDITS.md` updated to the files kept.
+- Checks: `npm run build` passed; screenshots taken again after the change; physics untouched (harness not re-run for a visuals-only edit).

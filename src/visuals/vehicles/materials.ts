@@ -185,14 +185,15 @@ export function createAutomotiveMaterials(
   // as the first-frame fallback and are still disposed with the rig.
   const loadedTextures: THREE.Texture[] = [];
   let disposed = false;
-  const loadVehicleTexture = (
-    path: string,
+  const loadVehicleMap = (
+    material: THREE.MeshStandardMaterial,
+    slot: 'map' | 'normalMap' | 'roughnessMap',
+    file: string,
     repeat: number,
-    onReady: (tex: THREE.Texture) => void,
-    srgb = false,
+    options: { srgb?: boolean; onReady?: () => void } = {},
   ): void => {
     vehicleTextureLoader.load(
-      path,
+      `/assets/textures/vehicle/${file}`,
       (tex) => {
         if (disposed) {
           tex.dispose();
@@ -201,10 +202,12 @@ export function createAutomotiveMaterials(
         tex.wrapS = THREE.RepeatWrapping;
         tex.wrapT = THREE.RepeatWrapping;
         tex.repeat.set(repeat, repeat);
-        tex.colorSpace = srgb ? THREE.SRGBColorSpace : THREE.NoColorSpace;
+        tex.colorSpace = options.srgb ? THREE.SRGBColorSpace : THREE.NoColorSpace;
         tex.anisotropy = 4;
         loadedTextures.push(tex);
-        onReady(tex);
+        material[slot] = tex;
+        options.onReady?.();
+        material.needsUpdate = true;
       },
       undefined,
       () => { /* keep procedural fallback */ },
@@ -250,7 +253,7 @@ export function createAutomotiveMaterials(
   const carbon = new THREE.MeshStandardMaterial({
     map: carbonMap,
     normalMap: carbonNormal,
-    normalScale: new THREE.Vector2(0.55, 0.55),
+    normalScale: new THREE.Vector2(0.7, 0.7),
     color: '#d8dee6',
     roughness: 0.38,
     metalness: 0.34,
@@ -264,7 +267,7 @@ export function createAutomotiveMaterials(
 
   const chrome = new THREE.MeshStandardMaterial({
     color: '#e5ebf2',
-    roughness: 0.18,
+    roughness: 0.12,
     metalness: 0.95,
     envMapIntensity: 1.4,
   });
@@ -280,6 +283,7 @@ export function createAutomotiveMaterials(
     color: '#c9d1da',
     roughness: 0.36,
     metalness: 0.86,
+    normalScale: new THREE.Vector2(0.3, 0.3),
     envMapIntensity: 1.25,
   });
 
@@ -327,69 +331,24 @@ export function createAutomotiveMaterials(
     roughness: 0.25,
   });
 
-  // Clearcoat orange-peel normal for both paint colours.
-  loadVehicleTexture('/assets/textures/vehicle/paint_001/normal.jpg', 9, (tex) => {
-    paint.clearcoatNormalMap = tex;
-    paint.clearcoatNormalScale = new THREE.Vector2(0.35, 0.35);
-    paint.needsUpdate = true;
-    secondaryPaint.clearcoatNormalMap = tex;
-    secondaryPaint.clearcoatNormalScale = new THREE.Vector2(0.3, 0.3);
-    secondaryPaint.needsUpdate = true;
+  // Carbon-fibre weave (albedo, normal, roughness).
+  loadVehicleMap(carbon, 'map', 'fabric_004/albedo.jpg', 8, {
+    srgb: true,
+    onReady: () => carbon.color.set('#c2c9d1'),
   });
-
-  // Carbon-fibre weave: albedo, normal and roughness.
-  loadVehicleTexture('/assets/textures/vehicle/fabric_004/albedo.jpg', 8, (tex) => {
-    carbon.color.set('#c2c9d1');
-    carbon.map = tex;
-    carbon.needsUpdate = true;
-  }, true);
-  loadVehicleTexture('/assets/textures/vehicle/fabric_004/normal.jpg', 8, (tex) => {
-    carbon.normalMap = tex;
-    carbon.normalScale = new THREE.Vector2(0.7, 0.7);
-    carbon.needsUpdate = true;
-  });
-  loadVehicleTexture('/assets/textures/vehicle/fabric_004/roughness.jpg', 8, (tex) => {
-    carbon.roughnessMap = tex;
-    carbon.needsUpdate = true;
-  });
+  loadVehicleMap(carbon, 'normalMap', 'fabric_004/normal.jpg', 8);
+  loadVehicleMap(carbon, 'roughnessMap', 'fabric_004/roughness.jpg', 8);
 
   // Brushed alloy rims.
-  loadVehicleTexture('/assets/textures/vehicle/metal_051a/normal.jpg', 3, (tex) => {
-    alloyRim.normalMap = tex;
-    alloyRim.normalScale = new THREE.Vector2(0.3, 0.3);
-    alloyRim.needsUpdate = true;
-  });
-  loadVehicleTexture('/assets/textures/vehicle/metal_051a/roughness.jpg', 3, (tex) => {
-    alloyRim.roughnessMap = tex;
-    alloyRim.needsUpdate = true;
-  });
+  loadVehicleMap(alloyRim, 'normalMap', 'metal_051a/normal.jpg', 3);
+  loadVehicleMap(alloyRim, 'roughnessMap', 'metal_051a/roughness.jpg', 3);
 
   // Worn black trim plastic.
-  loadVehicleTexture('/assets/textures/vehicle/plastic_006/albedo.jpg', 3, (tex) => {
-    darkTrim.color.set('#e8edf2');
-    darkTrim.map = tex;
-    darkTrim.needsUpdate = true;
-  }, true);
-  loadVehicleTexture('/assets/textures/vehicle/plastic_006/normal.jpg', 3, (tex) => {
-    darkTrim.normalMap = tex;
-    darkTrim.normalScale = new THREE.Vector2(0.45, 0.45);
-    darkTrim.needsUpdate = true;
+  loadVehicleMap(darkTrim, 'map', 'plastic_006/albedo.jpg', 3, {
+    srgb: true,
+    onReady: () => darkTrim.color.set('#e8edf2'),
   });
-  loadVehicleTexture('/assets/textures/vehicle/plastic_006/roughness.jpg', 3, (tex) => {
-    darkTrim.roughnessMap = tex;
-    darkTrim.needsUpdate = true;
-  });
-
-  // Fine surface marks on chrome.
-  loadVehicleTexture('/assets/textures/vehicle/metal_049a/normal.jpg', 2, (tex) => {
-    chrome.normalMap = tex;
-    chrome.normalScale = new THREE.Vector2(0.1, 0.1);
-    chrome.needsUpdate = true;
-  });
-  loadVehicleTexture('/assets/textures/vehicle/metal_049a/roughness.jpg', 2, (tex) => {
-    chrome.roughnessMap = tex;
-    chrome.needsUpdate = true;
-  });
+  loadVehicleMap(darkTrim, 'roughnessMap', 'plastic_006/roughness.jpg', 3);
 
   const allMaterials: THREE.Material[] = [
     paint,

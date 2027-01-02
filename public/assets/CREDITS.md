@@ -40,11 +40,9 @@ Used by `src/visuals/vehicles/materials.ts` (car and bike GLB materials). Origin
 
 | Folder | Files | Asset ID | Source | License | Used For |
 |---|---|---|---|---|---|
-| `paint_001/` | `normal.jpg` | `Paint001` | ambientCG — https://ambientcg.com/view?id=Paint001 | CC0 | Clearcoat orange-peel normal on car/bike paint |
 | `fabric_004/` | `albedo.jpg`, `normal.jpg`, `roughness.jpg` | `Fabric004` | ambientCG — https://ambientcg.com/view?id=Fabric004 | CC0 | Carbon-fibre weave on body aero parts |
 | `metal_051a/` | `normal.jpg`, `roughness.jpg` | `Metal051A` | ambientCG — https://ambientcg.com/view?id=Metal051A | CC0 | Brushed alloy rims |
-| `plastic_006/` | `albedo.jpg`, `normal.jpg`, `roughness.jpg` | `Plastic006` | ambientCG — https://ambientcg.com/view?id=Plastic006 | CC0 | Dark trim plastic |
-| `metal_049a/` | `normal.jpg`, `roughness.jpg` | `Metal049A` | ambientCG — https://ambientcg.com/view?id=Metal049A | CC0 | Fine surface marks on chrome |
+| `plastic_006/` | `albedo.jpg`, `roughness.jpg` | `Plastic006` | ambientCG — https://ambientcg.com/view?id=Plastic006 | CC0 | Dark trim plastic |
 
 ## Assets Intentionally Excluded
 - Heavy Poly Haven foliage scans exceeding browser bundle budget (`pine_sapling_medium` 255 MB, `fir_tree_01` 465 MB, `island_tree_01` 63 MB, `coast_land_rocks_02` 38 MB) remain excluded in favor of fast alpha-cutout branch cards + `pine_lod.glb`.
