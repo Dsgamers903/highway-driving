@@ -35,5 +35,16 @@ All downloaded third-party assets in this folder are licensed under **CC0 1.0 Un
 | `street_lamp_01/` | `street_lamp_01` | `night-dystopian` elevated expressway | Poly Haven — https://polyhaven.com/a/street_lamp_01 | CC0 |
 | `wooden_lantern_01/` | `wooden_lantern_01` | `japanese-spring` scenic stone plinths | Poly Haven — https://polyhaven.com/a/wooden_lantern_01 | CC0 |
 
+## Downloaded CC0 Vehicle PBR Textures (`public/assets/textures/vehicle/`, 1K JPG)
+Used by `src/visuals/vehicles/materials.ts` (car and bike GLB materials). Original ZIP downloads are not kept in the repo.
+
+| Folder | Files | Asset ID | Source | License | Used For |
+|---|---|---|---|---|---|
+| `paint_001/` | `normal.jpg` | `Paint001` | ambientCG — https://ambientcg.com/view?id=Paint001 | CC0 | Clearcoat orange-peel normal on car/bike paint |
+| `fabric_004/` | `albedo.jpg`, `normal.jpg`, `roughness.jpg` | `Fabric004` | ambientCG — https://ambientcg.com/view?id=Fabric004 | CC0 | Carbon-fibre weave on body aero parts |
+| `metal_051a/` | `normal.jpg`, `roughness.jpg` | `Metal051A` | ambientCG — https://ambientcg.com/view?id=Metal051A | CC0 | Brushed alloy rims |
+| `plastic_006/` | `albedo.jpg`, `normal.jpg`, `roughness.jpg` | `Plastic006` | ambientCG — https://ambientcg.com/view?id=Plastic006 | CC0 | Dark trim plastic |
+| `metal_049a/` | `normal.jpg`, `roughness.jpg` | `Metal049A` | ambientCG — https://ambientcg.com/view?id=Metal049A | CC0 | Fine surface marks on chrome |
+
 ## Assets Intentionally Excluded
 - Heavy Poly Haven foliage scans exceeding browser bundle budget (`pine_sapling_medium` 255 MB, `fir_tree_01` 465 MB, `island_tree_01` 63 MB, `coast_land_rocks_02` 38 MB) remain excluded in favor of fast alpha-cutout branch cards + `pine_lod.glb`.

@@ -170,3 +170,28 @@ User reported the car spin glitch was still present. Headless tests with `W` onl
 - CC0 sources found on ambientCG: Paint 001 (paint), Fabric 004 (carbon weave), Rubber 003 (rubber), Metal 051 A (brushed alloy), Plastic 006 (dark trim), Metal 049 A (clean metal). Poly Haven: Asphalt Track (CC0).
 - No verified CC0 tyre tread/sidewall set or true chrome texture; no verified CC0 sport bike/GT coupe model. Kenney Racing Kit is CC0 but stylised.
 - Not integrated yet; current model materials are procedural.
+
+---
+
+## Vehicle CC0 textures integrated
+
+User asked to integrate the CC0 texture sources found by the research agent.
+
+### Assets (`public/assets/textures/vehicle/`, 5.5 MB, 1K JPG)
+- paint_001/normal.jpg (ambientCG Paint001, CC0) — clearcoat normal on paint.
+- fabric_004/{albedo,normal,roughness}.jpg (ambientCG Fabric004, CC0) — carbon weave.
+- metal_051a/{normal,roughness}.jpg (ambientCG Metal051A, CC0) — brushed alloy rims.
+- plastic_006/{albedo,normal,roughness}.jpg (ambientCG Plastic006, CC0) — dark trim.
+- metal_049a/{normal,roughness}.jpg (ambientCG Metal049A, CC0) — chrome surface marks.
+- Rubber003 (ambientCG) and Poly Haven Asphalt Track were not added: the tyre keeps its procedural tread map (the rubber set has no tread pattern) and the road uses the existing Poly Haven asphalt.
+- `public/assets/CREDITS.md` updated with folder, asset ID, source link, license and use.
+
+### Code (`src/visuals/vehicles/materials.ts`)
+- Textures load asynchronously with TextureLoader; the existing procedural maps stay as fallback until each photo texture is ready, and if a load fails. Correct color spaces: albedo sRGB, normal/roughness linear.
+- Paint: `clearcoatNormalMap` = Paint001 normal (flake base normal kept). Carbon: albedo + normal + roughness replaced by Fabric004. Alloy rims: normal + roughness. Dark trim: albedo + normal + roughness. Chrome: normal + roughness.
+- All loaded textures are disposed in `dispose()`; a load that finishes after dispose disposes itself.
+
+### Checks
+- `npm run build`: passed.
+- Dev server serves the new texture files and the page loads with no console errors.
+- Visual look could not be checked in a screenshot: the preview tab is hidden, so the page is not drawn. User should reload and check car/bike close-up.

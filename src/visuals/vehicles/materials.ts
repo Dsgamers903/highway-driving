@@ -3,6 +3,8 @@
 
 import * as THREE from 'three';
 
+const vehicleTextureLoader = new THREE.TextureLoader();
+
 function createMetallicFlakeNormalMap(size = 256): THREE.CanvasTexture {
   const canvas = document.createElement('canvas');
   canvas.width = size;
@@ -178,6 +180,37 @@ export function createAutomotiveMaterials(
   const carbonNormal = createCarbonNormalMap();
   const tyreTextures = createTyreTreadTextures();
 
+  // Photo-scanned CC0 maps from ambientCG (public/assets/textures/vehicle/).
+  // They replace the procedural detail when loaded; the procedural maps stay
+  // as the first-frame fallback and are still disposed with the rig.
+  const loadedTextures: THREE.Texture[] = [];
+  let disposed = false;
+  const loadVehicleTexture = (
+    path: string,
+    repeat: number,
+    onReady: (tex: THREE.Texture) => void,
+    srgb = false,
+  ): void => {
+    vehicleTextureLoader.load(
+      path,
+      (tex) => {
+        if (disposed) {
+          tex.dispose();
+          return;
+        }
+        tex.wrapS = THREE.RepeatWrapping;
+        tex.wrapT = THREE.RepeatWrapping;
+        tex.repeat.set(repeat, repeat);
+        tex.colorSpace = srgb ? THREE.SRGBColorSpace : THREE.NoColorSpace;
+        tex.anisotropy = 4;
+        loadedTextures.push(tex);
+        onReady(tex);
+      },
+      undefined,
+      () => { /* keep procedural fallback */ },
+    );
+  };
+
   // Clearcoat Metallic Flake automotive paint
   const paint = new THREE.MeshPhysicalMaterial({
     color: new THREE.Color(primaryHex),
@@ -225,13 +258,13 @@ export function createAutomotiveMaterials(
 
   const darkTrim = new THREE.MeshStandardMaterial({
     color: '#171a1f',
-    roughness: 0.72,
+    roughness: 0.8,
     metalness: 0.18,
   });
 
   const chrome = new THREE.MeshStandardMaterial({
     color: '#e5ebf2',
-    roughness: 0.12,
+    roughness: 0.18,
     metalness: 0.95,
     envMapIntensity: 1.4,
   });
@@ -245,7 +278,7 @@ export function createAutomotiveMaterials(
 
   const alloyRim = new THREE.MeshStandardMaterial({
     color: '#c9d1da',
-    roughness: 0.22,
+    roughness: 0.36,
     metalness: 0.86,
     envMapIntensity: 1.25,
   });
@@ -292,6 +325,70 @@ export function createAutomotiveMaterials(
     emissive: '#ff8a00',
     emissiveIntensity: 0.35,
     roughness: 0.25,
+  });
+
+  // Clearcoat orange-peel normal for both paint colours.
+  loadVehicleTexture('/assets/textures/vehicle/paint_001/normal.jpg', 9, (tex) => {
+    paint.clearcoatNormalMap = tex;
+    paint.clearcoatNormalScale = new THREE.Vector2(0.35, 0.35);
+    paint.needsUpdate = true;
+    secondaryPaint.clearcoatNormalMap = tex;
+    secondaryPaint.clearcoatNormalScale = new THREE.Vector2(0.3, 0.3);
+    secondaryPaint.needsUpdate = true;
+  });
+
+  // Carbon-fibre weave: albedo, normal and roughness.
+  loadVehicleTexture('/assets/textures/vehicle/fabric_004/albedo.jpg', 8, (tex) => {
+    carbon.color.set('#c2c9d1');
+    carbon.map = tex;
+    carbon.needsUpdate = true;
+  }, true);
+  loadVehicleTexture('/assets/textures/vehicle/fabric_004/normal.jpg', 8, (tex) => {
+    carbon.normalMap = tex;
+    carbon.normalScale = new THREE.Vector2(0.7, 0.7);
+    carbon.needsUpdate = true;
+  });
+  loadVehicleTexture('/assets/textures/vehicle/fabric_004/roughness.jpg', 8, (tex) => {
+    carbon.roughnessMap = tex;
+    carbon.needsUpdate = true;
+  });
+
+  // Brushed alloy rims.
+  loadVehicleTexture('/assets/textures/vehicle/metal_051a/normal.jpg', 3, (tex) => {
+    alloyRim.normalMap = tex;
+    alloyRim.normalScale = new THREE.Vector2(0.3, 0.3);
+    alloyRim.needsUpdate = true;
+  });
+  loadVehicleTexture('/assets/textures/vehicle/metal_051a/roughness.jpg', 3, (tex) => {
+    alloyRim.roughnessMap = tex;
+    alloyRim.needsUpdate = true;
+  });
+
+  // Worn black trim plastic.
+  loadVehicleTexture('/assets/textures/vehicle/plastic_006/albedo.jpg', 3, (tex) => {
+    darkTrim.color.set('#e8edf2');
+    darkTrim.map = tex;
+    darkTrim.needsUpdate = true;
+  }, true);
+  loadVehicleTexture('/assets/textures/vehicle/plastic_006/normal.jpg', 3, (tex) => {
+    darkTrim.normalMap = tex;
+    darkTrim.normalScale = new THREE.Vector2(0.45, 0.45);
+    darkTrim.needsUpdate = true;
+  });
+  loadVehicleTexture('/assets/textures/vehicle/plastic_006/roughness.jpg', 3, (tex) => {
+    darkTrim.roughnessMap = tex;
+    darkTrim.needsUpdate = true;
+  });
+
+  // Fine surface marks on chrome.
+  loadVehicleTexture('/assets/textures/vehicle/metal_049a/normal.jpg', 2, (tex) => {
+    chrome.normalMap = tex;
+    chrome.normalScale = new THREE.Vector2(0.1, 0.1);
+    chrome.needsUpdate = true;
+  });
+  loadVehicleTexture('/assets/textures/vehicle/metal_049a/roughness.jpg', 2, (tex) => {
+    chrome.roughnessMap = tex;
+    chrome.needsUpdate = true;
   });
 
   const allMaterials: THREE.Material[] = [
@@ -345,11 +442,14 @@ export function createAutomotiveMaterials(
       taillight.emissiveIntensity = isBraking ? 2.4 : 0.55;
     },
     dispose(): void {
+      disposed = true;
       flakeNormal.dispose();
       carbonMap.dispose();
       carbonNormal.dispose();
       tyreTextures.map.dispose();
       tyreTextures.normalMap.dispose();
+      for (const tex of loadedTextures) tex.dispose();
+      loadedTextures.length = 0;
       for (const m of allMaterials) m.dispose();
     },
   };
