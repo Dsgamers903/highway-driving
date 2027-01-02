@@ -3,6 +3,7 @@
 // Gracefully falls back when assets are still loading so frame 1 never stalls.
 
 import * as THREE from 'three';
+import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js';
 import { GLTFLoader, type GLTF } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { RGBELoader } from 'three/examples/jsm/loaders/RGBELoader.js';
 import type { PresetId } from '../types';
@@ -21,6 +22,13 @@ export interface LoadedPropModel {
 const textureLoader = new THREE.TextureLoader();
 const rgbeLoader = new RGBELoader();
 const gltfLoader = new GLTFLoader();
+// Attach lightweight MeshoptDecoder (24.3 KB) so Meshopt-compressed GLBs work natively
+// with zero external WASM hosting; uncompressed GLBs continue loading unchanged.
+try {
+  gltfLoader.setMeshoptDecoder(MeshoptDecoder);
+} catch {
+  // Safe fallback if decoder init is unsupported in the current environment
+}
 
 const pbrCache = new Map<string, Promise<PBRTextureSet | null>>();
 const hdriCache = new Map<string, Promise<THREE.Texture | null>>();

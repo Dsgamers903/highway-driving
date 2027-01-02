@@ -597,6 +597,9 @@ export const nightDystopianPreset: VisualPresetModule = {
     return {
       id: 'night-dystopian',
       envMap,
+      getPlanarStats() {
+        return { ...planarReflector.lastStats };
+      },
       onChunksChanged(chunks: TrackChunk[]): void {
         syncDecorChunks(chunks);
         propScatter.syncChunks(chunks);
@@ -627,7 +630,10 @@ export const nightDystopianPreset: VisualPresetModule = {
         sodiumPool.position.set(playerPos.x + 1.5, playerPos.y + 9.2, playerPos.z - 26 + driftPhase * 0.35);
         magentaPool.position.set(playerPos.x + 7.2, playerPos.y + 8.2, playerPos.z - 4 + driftPhase * 0.25);
 
-        const showParticles = curConfig.enableSoftParticles;
+        const inTunnel =
+          world.getTunnelOcclusion(playerPos) > 0.5 ||
+          world.getTunnelOcclusion(camera.position) > 0.5;
+        const showParticles = curConfig.enableSoftParticles && !inTunnel;
         rain.lines.visible = showParticles;
         ash.points.visible = showParticles;
 
@@ -678,7 +684,7 @@ export const nightDystopianPreset: VisualPresetModule = {
 
         pipeline.setSunAtmosphere(moonDir, camera, 0.0, 0.0, '#2de2ff', elapsedTime);
 
-        // Live masked half-res planar reflection capturing real gantries, signs, towers & lights
+        // Live masked half-res planar reflection restricted cleanly to wet puddles (V7)
         if (curConfig.enableDynamicReflections) {
           planarReflector.setSize(
             pipeline.renderer.domElement.clientWidth || 1280,
@@ -690,7 +696,7 @@ export const nightDystopianPreset: VisualPresetModule = {
           world.asphalt.setPlanarReflection(
             planarReflector.texture,
             planarReflector.textureMatrix,
-            0.72,
+            0.52,
           );
         } else {
           world.asphalt.setPlanarReflection(null, null, 0);

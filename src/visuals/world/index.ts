@@ -121,13 +121,23 @@ export function createWorldVisualManager(scene: THREE.Scene): WorldVisualManager
     color: '#aba59c',
     roughness: 0.88,
     metalness: 0.04,
-    side: THREE.DoubleSide,
+    side: THREE.FrontSide,
   });
   const tunnelInterior = new THREE.MeshStandardMaterial({
-    color: '#7a7874',
-    roughness: 0.92,
-    metalness: 0.04,
-    side: THREE.DoubleSide,
+    color: '#88857f',
+    roughness: 0.9,
+    metalness: 0.05,
+    side: THREE.FrontSide,
+  });
+  const gravelShoulder = new THREE.MeshStandardMaterial({
+    color: '#8a7e6b',
+    roughness: 0.96,
+    metalness: 0.0,
+    transparent: true,
+    depthWrite: false,
+    polygonOffset: true,
+    polygonOffsetFactor: -1,
+    polygonOffsetUnits: -1,
   });
   const markerOrange = new THREE.MeshStandardMaterial({
     color: '#df7b2c',
@@ -136,11 +146,65 @@ export function createWorldVisualManager(scene: THREE.Scene): WorldVisualManager
     roughness: 0.55,
   });
   const tunnelLight = new THREE.MeshStandardMaterial({
-    color: '#fff4d4',
-    emissive: '#ffd285',
-    emissiveIntensity: 1.65,
+    color: '#fff4d8',
+    emissive: '#ffd182',
+    emissiveIntensity: 1.55,
     roughness: 0.25,
   });
+  const tunnelLightHousing = new THREE.MeshStandardMaterial({
+    color: '#25282c',
+    roughness: 0.65,
+    metalness: 0.55,
+  });
+
+  // Soft additive radial glow texture for warm tunnel luminaire light falloff (V3)
+  const glowCanvas = document.createElement('canvas');
+  glowCanvas.width = 128;
+  glowCanvas.height = 128;
+  const gCtx = glowCanvas.getContext('2d')!;
+  const gGrad = gCtx.createRadialGradient(64, 64, 4, 64, 64, 64);
+  gGrad.addColorStop(0.0, 'rgba(255, 224, 160, 0.55)');
+  gGrad.addColorStop(0.35, 'rgba(255, 198, 120, 0.22)');
+  gGrad.addColorStop(1.0, 'rgba(255, 180, 100, 0.0)');
+  gCtx.fillStyle = gGrad;
+  gCtx.fillRect(0, 0, 128, 128);
+  const tunnelGlowTex = new THREE.CanvasTexture(glowCanvas);
+  tunnelGlowTex.colorSpace = THREE.SRGBColorSpace;
+  const tunnelLightGlow = new THREE.MeshBasicMaterial({
+    map: tunnelGlowTex,
+    transparent: true,
+    opacity: 0.72,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+    side: THREE.DoubleSide,
+  });
+
+  // Soft radial alpha mask for feathered gravel/dirt road-to-grass verge
+  const vergeCanvas = document.createElement('canvas');
+  vergeCanvas.width = 128;
+  vergeCanvas.height = 128;
+  const vCtx = vergeCanvas.getContext('2d')!;
+  const vGrad = vCtx.createLinearGradient(0, 0, 128, 0);
+  vGrad.addColorStop(0.0, 'rgba(138, 122, 98, 0.95)');
+  vGrad.addColorStop(0.32, 'rgba(128, 114, 92, 0.88)');
+  vGrad.addColorStop(0.68, 'rgba(110, 102, 82, 0.48)');
+  vGrad.addColorStop(1.0, 'rgba(92, 90, 72, 0.0)');
+  vCtx.fillStyle = vGrad;
+  vCtx.fillRect(0, 0, 128, 128);
+  // Subtle gravel/pebble speckle grain
+  for (let p = 0; p < 480; p += 1) {
+    const px = Math.random() * 116;
+    const py = Math.random() * 128;
+    const fade = 1 - px / 128;
+    const bright = 80 + Math.floor(Math.random() * 95);
+    vCtx.fillStyle = `rgba(${bright}, ${Math.floor(bright * 0.92)}, ${Math.floor(bright * 0.8)}, ${0.42 * fade})`;
+    vCtx.fillRect(px, py, 2 + Math.random() * 3, 2 + Math.random() * 3);
+  }
+  const vergeAlphaTex = new THREE.CanvasTexture(vergeCanvas);
+  vergeAlphaTex.colorSpace = THREE.SRGBColorSpace;
+  vergeAlphaTex.wrapS = THREE.ClampToEdgeWrapping;
+  vergeAlphaTex.wrapT = THREE.RepeatWrapping;
+  gravelShoulder.map = vergeAlphaTex;
 
   // Bind real CC0 Poly Haven PBR textures onto guardrails & concrete structures asynchronously
   let disposed = false;
@@ -157,9 +221,20 @@ export function createWorldVisualManager(scene: THREE.Scene): WorldVisualManager
     concrete.normalMap = set.normal;
     concrete.roughnessMap = set.roughness;
     concrete.needsUpdate = true;
-    tunnelInterior.map = set.albedo;
-    tunnelInterior.normalMap = set.normal;
-    tunnelInterior.roughnessMap = set.roughness;
+    // Clone tiled texture handles for crisp tiled tunnel concrete vault walls
+    const tAlb = set.albedo.clone();
+    const tNor = set.normal.clone();
+    const tRgh = set.roughness.clone();
+    tAlb.repeat.set(3, 1);
+    tNor.repeat.set(3, 1);
+    tRgh.repeat.set(3, 1);
+    tAlb.needsUpdate = true;
+    tNor.needsUpdate = true;
+    tRgh.needsUpdate = true;
+    tunnelInterior.map = tAlb;
+    tunnelInterior.normalMap = tNor;
+    tunnelInterior.roughnessMap = tRgh;
+    tunnelInterior.normalScale.set(0.85, 0.85);
     tunnelInterior.needsUpdate = true;
   });
 
@@ -169,8 +244,11 @@ export function createWorldVisualManager(scene: THREE.Scene): WorldVisualManager
     guardrail,
     concrete,
     tunnelInterior,
+    gravelShoulder,
     markerOrange,
     tunnelLight,
+    tunnelLightHousing,
+    tunnelLightGlow,
     foliage,
   };
 
@@ -338,15 +416,17 @@ export function createWorldVisualManager(scene: THREE.Scene): WorldVisualManager
       tunnelLight.color.set(tunnelLightHex);
       tunnelLight.emissive.set(tunnelLightEmissiveHex);
       tunnelLight.emissiveIntensity = tunnelLightIntensity;
+      tunnelLightGlow.color.set(tunnelLightEmissiveHex);
     },
     getTunnelOcclusion(pos: THREE.Vector3): number {
       for (const chunk of lastChunks) {
         for (const pt of chunk.points) {
           if (pt.landmarkHint !== 'tunnel') continue;
           const dz = Math.abs(pt.pos.z - pos.z);
-          if (dz < 9.5) {
+          if (dz < 11.5) {
             const dx = Math.abs(pt.pos.x - pos.x);
-            if (dx < pt.roadWidth * 0.65 + pt.shoulderWidth) {
+            const dy = pos.y - pt.pos.y;
+            if (dx < pt.roadWidth * 0.68 + pt.shoulderWidth && dy > -2.0 && dy < 9.5) {
               return 1.0;
             }
           }
@@ -374,9 +454,17 @@ export function createWorldVisualManager(scene: THREE.Scene): WorldVisualManager
       foliage.dispose();
       guardrail.dispose();
       concrete.dispose();
+      tunnelInterior.map?.dispose();
+      tunnelInterior.normalMap?.dispose();
+      tunnelInterior.roughnessMap?.dispose();
       tunnelInterior.dispose();
+      vergeAlphaTex.dispose();
+      gravelShoulder.dispose();
       markerOrange.dispose();
       tunnelLight.dispose();
+      tunnelLightHousing.dispose();
+      tunnelGlowTex.dispose();
+      tunnelLightGlow.dispose();
     },
   };
 }

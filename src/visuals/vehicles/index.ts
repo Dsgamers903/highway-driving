@@ -6,9 +6,17 @@ import type { GraphicsConfig, Telemetry, VisualVehicleType } from '../types';
 import { createBikeVisual } from './bikeVisual';
 import { createCarVisual, type VehicleVisualInstance } from './carVisual';
 
+export interface CubeProbeStats {
+  calls: number;
+  triangles: number;
+  updatedThisFrame: boolean;
+  resolution: number;
+}
+
 export interface VehicleVisualManager {
   readonly activeType: VisualVehicleType;
   readonly activeRoot: THREE.Group;
+  readonly lastProbeStats: CubeProbeStats;
   sync(
     telemetry: Telemetry,
     dt: number,
@@ -44,6 +52,12 @@ export function createVehicleVisualManager(scene: THREE.Scene): VehicleVisualMan
   let frameCounter = 0;
   const lastReflectPos = new THREE.Vector3(99999, 99999, 99999);
   let hasDynamicEnv = false;
+  const lastProbeStats: CubeProbeStats = {
+    calls: 0,
+    triangles: 0,
+    updatedThisFrame: false,
+    resolution: 512,
+  };
 
   return {
     get activeType() {
@@ -52,6 +66,7 @@ export function createVehicleVisualManager(scene: THREE.Scene): VehicleVisualMan
     get activeRoot() {
       return active.root;
     },
+    lastProbeStats,
     applyFallbackEnv(envMap: THREE.Texture | null): void {
       if (!hasDynamicEnv) {
         car.setEnvMap(envMap);
@@ -77,6 +92,7 @@ export function createVehicleVisualManager(scene: THREE.Scene): VehicleVisualMan
       active.syncTelemetry(telemetry, dt);
 
       frameCounter += 1;
+      lastProbeStats.updatedThisFrame = false;
       if (config.enableDynamicReflections) {
         const curPos = active.root.position;
         const movedSq = curPos.distanceToSquared(lastReflectPos);
@@ -84,8 +100,15 @@ export function createVehicleVisualManager(scene: THREE.Scene): VehicleVisualMan
         if (!hasDynamicEnv || frameCounter % 6 === 0 || movedSq > 9) {
           active.reflectTarget.getWorldPosition(cubeCamera.position);
           const prevVis = active.root.visible;
+          const prevAutoReset = renderer.info.autoReset;
           active.root.visible = false;
+          renderer.info.autoReset = false;
+          renderer.info.reset();
           cubeCamera.update(renderer, targetScene);
+          lastProbeStats.calls = renderer.info.render.calls;
+          lastProbeStats.triangles = renderer.info.render.triangles;
+          lastProbeStats.updatedThisFrame = true;
+          renderer.info.autoReset = prevAutoReset;
           active.root.visible = prevVis;
 
           active.setEnvMap(cubeRT.texture);

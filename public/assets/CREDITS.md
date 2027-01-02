@@ -5,7 +5,7 @@ All downloaded third-party assets in this folder are licensed under **CC0 1.0 Un
 ## Original Blender 5.3.0 Models (`public/assets/models/`)
 | File | Description | Size | License |
 |---|---|---|---|
-| `gt_coupe.glb` | Original sculpted GT fastback coupe (`Subsurf` + beveled trim, named `wheel_FL/FR/RL/RR`, `car_paint`, `car_glass`, `lights_brake`) | 304.2 KB | Original (Project) |
+| `gt_coupe.glb` | Original sculpted GT fastback coupe (`Subsurf` + creased shoulders + carved wheel arches + upper arch flares + inner liners, named `wheel_FL/FR/RL/RR`, `car_paint`, `car_glass`, `lights_brake`) | 353.9 KB (8,112 tris) | Original (Project) |
 | `sport_bike.glb` | Original sculpted sportbike (curved tank/nose/fairings/tail, named `front_fork` steering pivot, `wheel_F`, `wheel_R`, `lights_brake`) | 126.2 KB | Original (Project) |
 | `pine_lod.glb` | Original low-poly Japanese cedar/pine LOD (`188` tris) | 12.5 KB | Original (Project) |
 

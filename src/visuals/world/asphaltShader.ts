@@ -192,14 +192,20 @@ export function createAsphaltPOMMaterial(): AsphaltMaterialController {
         float rumbleWave = step(0.5, fract(vUv.y * 28.0));
         baseColor *= mix(1.0, 0.7, clamp(rumbleBand * rumbleWave, 0.0, 1.0));
 
-        // Wet puddle roughness mapping driven by multi-scale scanned texture + world waves
-        float macroPuddle = texture2D(uRoughnessMap, vWorldPos.xz * vec2(0.045, 0.032)).r;
-        float microPuddle = texture2D(uRoughnessMap, vWorldPos.xz * vec2(0.11, 0.085) + 0.37).r;
-        float puddle = smoothstep(0.36, 0.62, macroPuddle * 0.65 + microPuddle * 0.35) * uWetness;
-        float damp = uWetness * 0.55;
-        float roughness = mix(clamp(scannedRough - wear * 0.22 - damp * 0.28, 0.25, 0.95), 0.045, puddle);
-        worldN = normalize(mix(worldN, N, clamp(puddle * 0.94 + damp * 0.22, 0.0, 0.96)));
-        baseColor *= mix(1.0, 0.48, max(puddle, damp * 0.55));
+        // Wet puddle roughness mapping driven by multi-scale scanned texture (V7)
+        // Keeps dry/damp asphalt rich at ~0.85 roughness so cracks & aggregate stay crisp,
+        // while isolated puddles drop cleanly to ~0.10 without turning the road into a mirror.
+        float macroPuddle = texture2D(uRoughnessMap, vWorldPos.xz * vec2(0.042, 0.030)).r;
+        float microPuddle = texture2D(uRoughnessMap, vWorldPos.xz * vec2(0.105, 0.082) + 0.37).r;
+        float puddleField = macroPuddle * 0.68 + microPuddle * 0.32;
+        float puddle = smoothstep(0.55, 0.72, puddleField) * uWetness;
+        float damp = uWetness * 0.25;
+        float dryRough = mix(0.76, 0.90, scannedRough);
+        float baseRough = clamp(dryRough - wear * 0.14 - damp * 0.08, 0.58, 0.92);
+        float roughness = mix(baseRough, 0.10, puddle);
+        // Preserve normal-map grain/cracks across damp asphalt; flatten ONLY inside puddles!
+        worldN = normalize(mix(worldN, N, clamp(puddle * 0.88, 0.0, 0.88)));
+        baseColor *= mix(1.0, 0.52, max(puddle * 0.9, damp * 0.65));
 
         // Dappled canopy sunlight across winding touge roads (Japanese Spring)
         float sunDapple = 1.0;
@@ -225,42 +231,42 @@ export function createAsphaltPOMMaterial(): AsphaltMaterialController {
         vec3 hemi = mix(uHemiGround, uHemiSky, worldN.y * 0.5 + 0.5) * 0.56;
         vec3 lit = baseColor * (hemi + uSunColor * NdotL * 1.15 * sunDapple) + uSunColor * spec * sunDapple;
 
-        // Sharp, crisp overhead cyan/magenta/sodium reflections inside wet puddles (Night Dystopian)
+        // Localized wet-asphalt neon highlights concentrated inside puddles (V7 — no flat cyan wash!)
         if (uNightNeon > 0.001) {
           float bandZ = fract(vWorldPos.z * 0.018);
-          float poolSodium = exp(-pow((bandZ - 0.18) * 7.8, 2.0));
-          float poolCyan = exp(-pow((bandZ - 0.52) * 7.4, 2.0));
-          float poolMagenta = exp(-pow((bandZ - 0.84) * 7.4, 2.0));
+          float poolSodium = exp(-pow((bandZ - 0.18) * 9.0, 2.0));
+          float poolCyan = exp(-pow((bandZ - 0.52) * 8.5, 2.0));
+          float poolMagenta = exp(-pow((bandZ - 0.84) * 8.5, 2.0));
 
-          float leftSide = 1.0 - smoothstep(0.04, 0.44, roadU);
-          float rightSide = smoothstep(0.56, 0.96, roadU);
-          float centerMask = clamp(1.0 - abs(roadU - 0.5) * 2.2, 0.1, 1.0);
+          float leftSide = 1.0 - smoothstep(0.04, 0.42, roadU);
+          float rightSide = smoothstep(0.58, 0.96, roadU);
+          float centerMask = clamp(1.0 - abs(roadU - 0.5) * 2.5, 0.05, 1.0);
 
           vec3 neonPool =
-            uNeonSodium * (poolSodium * 0.9 + 0.03) * (0.22 + 0.78 * rightSide) +
-            uNeonCyan * (poolCyan * 0.95 + 0.04) * (0.24 + 0.76 * leftSide) +
-            uNeonMagenta * (poolMagenta * 0.85 + 0.03) * (0.18 + 0.82 * centerMask);
+            uNeonSodium * poolSodium * (0.2 + 0.8 * rightSide) +
+            uNeonCyan * poolCyan * (0.22 + 0.78 * leftSide) +
+            uNeonMagenta * poolMagenta * (0.16 + 0.84 * centerMask);
 
-          // Crisp mirror reflections concentrated inside puddles with zero banding artifacts
-          float puddleMask = smoothstep(0.22, 0.88, puddle);
-          float mirrorFactor = (0.03 + puddleMask * 0.72) * (0.26 + fresnel * 1.65);
-          lit += neonPool * mirrorFactor * (0.72 + 0.28 * microPuddle) * uNightNeon * 0.46;
+          float puddleMask = smoothstep(0.28, 0.88, puddle);
+          float mirrorFactor = (0.02 + puddleMask * 0.58) * (0.25 + fresnel * 1.35);
+          lit += neonPool * mirrorFactor * (0.65 + 0.35 * scannedRough) * uNightNeon * 0.16;
 
           // Subtle wet reflective lane lines
-          lit += (uWhiteMarking * whiteMask * 0.42 + uYellowMarking * yellowMask * 0.38) * uNightNeon;
+          lit += (uWhiteMarking * whiteMask * 0.32 + uYellowMarking * yellowMask * 0.30) * uNightNeon;
         }
 
-        // Crisp live half-res planar reflection of gantries, signs, skyscrapers & taillights in wet puddles
+        // Live half-res planar reflection masked strictly into rainwater puddles (V7)
         if (uPlanarStrength > 0.001 && vPlanarUv.w > 0.001) {
           vec2 reflUv = vPlanarUv.xy / vPlanarUv.w;
-          vec2 ripple = scannedNormal.xy * mix(0.015, 0.002, puddle);
+          vec2 ripple = scannedNormal.xy * mix(0.018, 0.0025, puddle);
           reflUv = clamp(reflUv + ripple, 0.002, 0.998);
           vec3 reflCol = texture2D(uPlanarTex, reflUv).rgb;
-          float reflMask = clamp((0.12 + puddle * 0.88) * (0.28 + fresnel * 1.45), 0.0, 0.88);
-          lit = mix(lit, lit * 0.52 + reflCol * 1.15, reflMask * uPlanarStrength);
+          float puddleRefl = smoothstep(0.18, 0.82, puddle);
+          float reflMask = clamp((0.03 + puddleRefl * 0.74) * (0.25 + fresnel * 1.25), 0.0, 0.72);
+          lit = mix(lit, lit * 0.65 + reflCol * 0.95, reflMask * uPlanarStrength);
         }
 
-        lit += uHemiSky * fresnel * mix(0.05, 0.24, puddle);
+        lit += uHemiSky * fresnel * mix(0.025, 0.16, puddle);
 
         // Exponential distance + valley height fog
         float dist = length(cameraPosition - vWorldPos);

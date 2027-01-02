@@ -469,7 +469,7 @@ export const japaneseSpringPreset: VisualPresetModule = {
 
     const fogHex = '#e8e5ec';
     scene.background = new THREE.Color(fogHex);
-    scene.fog = new THREE.FogExp2(fogHex, 0.0024);
+    scene.fog = new THREE.FogExp2(fogHex, 0.0031);
 
     const skyTex = createSpringSkyTexture();
     const skyGeo = new THREE.SphereGeometry(760, 24, 16);
@@ -522,18 +522,18 @@ export const japaneseSpringPreset: VisualPresetModule = {
     sunLight.target = sunTarget;
     scene.add(sunLight, sunTarget);
 
-    // Keep pine/cedar forest mixed WITH sakura trees on touge slopes for authentic Japanese mountains!
+    // V5: Tint hillside & distant forest to lush cherry-blossom sakura pink hues for Japanese Spring!
     world.setFoliageVisible(true);
-    world.foliage.setSun(sunDir, '#fff0dc', '#b8daf8');
-    world.foliage.setFog(fogHex, 0.0024, 12.0, 0.04);
-    world.foliage.setColors('#355a3e', '#5e8853', '#b8d67a');
+    world.foliage.setSun(sunDir, '#fff1e2', '#cfe2f8');
+    world.foliage.setFog(fogHex, 0.0031, 14.0, 0.036);
+    world.foliage.setColors('#9e4e6a', '#f7b4ca', '#ffe0eb');
 
     world.setOceanVisible(false); // High mountain pass — no ocean!
     world.setStructureStyle('#dcdad6', 0.28, '#95918a', '#fff0e6', '#ffcfb0', 1.45);
 
-    const fogDensity = 0.0024;
-    const fogHeightBase = 12.0;
-    const fogHeightFalloff = 0.04;
+    const fogDensity = 0.0031;
+    const fogHeightBase = 14.0;
+    const fogHeightFalloff = 0.036;
 
     world.asphalt.setSun(sunDir, '#ffecd4', '#bdd8f5', '#928d88');
     world.asphalt.setFog(fogHex, fogDensity, fogHeightBase, fogHeightFalloff);
@@ -666,10 +666,10 @@ export const japaneseSpringPreset: VisualPresetModule = {
       roughness: 0.25,
     });
     const petalDriftMat = new THREE.MeshStandardMaterial({
-      color: '#f8ccdc',
-      roughness: 0.9,
+      color: '#f7c4d6',
+      roughness: 0.94,
       transparent: true,
-      opacity: 0.28,
+      opacity: 0.16,
       depthWrite: false,
     });
 
@@ -833,6 +833,21 @@ export const japaneseSpringPreset: VisualPresetModule = {
             treeMatrices.push(dummy.matrix.clone());
           }
 
+          // V5: Additional pink sakura trees climbing the hillside slope so hillsides blossom authentically
+          if (r2 < 0.42 * density) {
+            const hDist = 8.0 + r3 * 22.0;
+            const hx = pos.x + flatRight.x * side * (halfTotal + 0.04 + hDist);
+            const hz = pos.z + flatRight.z * side * (halfTotal + 0.04 + hDist);
+            const hy = sampleContinuousTerrainY(hx, hz, pos.y, hDist, side, pt.landmarkHint) - 0.25;
+            const hScale = 1.0 + r1 * 0.65;
+            dummy.position.set(hx, hy, hz);
+            dummy.quaternion.copy(basisQuat);
+            dummy.rotateY(r2 * Math.PI * 2);
+            dummy.scale.set(hScale, hScale * (0.9 + r3 * 0.3), hScale);
+            dummy.updateMatrix();
+            treeMatrices.push(dummy.matrix.clone());
+          }
+
           // Subtle soft scattered pink petal drifts hugging shoulder edge
           if (i % 2 === 0 && r2 > 0.32) {
             const pPos = pos
@@ -989,8 +1004,12 @@ export const japaneseSpringPreset: VisualPresetModule = {
         world.asphalt.setDapple(0.92, elapsedTime);
         world.setTime(elapsedTime);
 
-        petals.points.visible = curConfig.enableSoftParticles;
-        if (curConfig.enableSoftParticles) {
+        const inTunnel =
+          world.getTunnelOcclusion(playerPos) > 0.5 ||
+          world.getTunnelOcclusion(camera.position) > 0.5;
+        const showPetals = curConfig.enableSoftParticles && !inTunnel;
+        petals.points.visible = showPetals;
+        if (showPetals) {
           const speedNorm = telemetry ? telemetry.normalizedSpeed : 0.4;
           const latG = telemetry ? telemetry.gForce.lateral : 0;
 
@@ -1021,8 +1040,8 @@ export const japaneseSpringPreset: VisualPresetModule = {
           pAttr.needsUpdate = true;
         }
 
-        const inTunnel = world.getTunnelOcclusion(camera.position);
-        smoothTunnelFade = THREE.MathUtils.lerp(smoothTunnelFade, inTunnel, 1 - Math.exp(-8 * dt));
+        const tunnelCam = world.getTunnelOcclusion(camera.position);
+        smoothTunnelFade = THREE.MathUtils.lerp(smoothTunnelFade, tunnelCam, 1 - Math.exp(-8 * dt));
         const sunVis = 1.0 - smoothTunnelFade;
 
         pipeline.setSunAtmosphere(
