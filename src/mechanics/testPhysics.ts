@@ -158,6 +158,31 @@ function alongRoad(state: SimulationState): number {
 const glance = impact(15), moderate = impact(45), headOn = impact(88);
 assert(alongRoad(glance) > 18 && alongRoad(moderate) < alongRoad(glance) &&
   alongRoad(headOn) < 2, 'Rail impulse or friction response failed');
+
+// Exercise both sides at parking speed, highway speed and boosted speed.
+let railCases = 0;
+for (const speed of [0.1, 1, 5, 69 / 3.6, 50, 70]) {
+  for (const side of [-1, 1]) {
+    const state: SimulationState = {
+      ...railState, x: point.pos.x + side * rightX * (point.roadWidth / 2 + 0.4),
+      z: point.pos.z + side * rightZ * (point.roadWidth / 2 + 0.4),
+      heading: roadHeading - side * 0.6, speed, lateralSpeed: 0, yawRate: 0.8,
+    };
+    const heading = state.heading;
+    const contact = resolveCollision(state, carConfig, track);
+    assert(Math.abs(contact.offset) <= contact.point.roadWidth / 2 &&
+      state.heading === heading && Math.hypot(state.speed, state.lateralSpeed) <= speed + 1e-8 &&
+      [state.x, state.y, state.z, state.speed, state.lateralSpeed, state.yawRate].every(Number.isFinite),
+      `Rail boundary failed at ${speed * 3.6} km/h, side ${side}`);
+    railCases++;
+  }
+}
+// A 69 km/h oblique impact must slide along the wall and remain steerable.
+const wall69: SimulationState = { ...railState, speed: 69 / 3.6, heading: roadHeading - 0.7 };
+const wallHeading = wall69.heading;
+resolveCollision(wall69, carConfig, track);
+assert(wall69.heading === wallHeading && Math.hypot(wall69.speed, wall69.lateralSpeed) > 10 &&
+  Math.hypot(wall69.speed, wall69.lateralSpeed) < 69 / 3.6, '69 km/h wall deflection failed');
 let banked = sampleTrack(0);
 for (let s = 0; s < 2000 && Math.abs(banked.bankAngle) < 0.04; s += 10) banked = sampleTrack(s);
 assert(Math.abs(banked.bankAngle) >= 0.04, 'Missing banked test section');
@@ -275,6 +300,18 @@ const parked = freshState();
 parked.speed = 0;
 for (let i = 0; i < 120; i++) stepCar(parked, { ...idleInput(), steer: 1 }, flatLocation, 1 / 60);
 assert(Math.abs(parked.yawRate) < 1e-8 && Math.abs(parked.speed) < 1e-8, 'Low-speed steering instability');
+const slowCar = freshState();
+slowCar.speed = 1.2;
+slowCar.yawRate = 1.5;
+slowCar.lateralSpeed = 0.7;
+for (let i = 0; i < 180; i++) {
+  stepCar(slowCar, { ...idleInput(), throttle: 0.12, steer: i < 60 ? (i % 2 ? 0.4 : -0.4) : 0 },
+    flatLocation, 1 / 60);
+  assert([slowCar.speed, slowCar.yawRate, slowCar.lateralSpeed, slowCar.heading].every(Number.isFinite) &&
+    Math.abs(slowCar.yawRate) < 2 && Math.abs(slowCar.lateralSpeed) < 1,
+    `Low-speed car instability at ${i}`);
+}
+assert(Math.abs(slowCar.yawRate) < 0.01 && Math.abs(slowCar.lateralSpeed) < 0.01, 'Low-speed yaw failed to settle');
 const gentle = freshState();
 for (let i = 0; i < 60; i++) stepCar(gentle, { ...straight, steer: 0.15 }, flatLocation, 1 / 60);
 assert(gentle.yawRate > 0 && gentle.lateralG > 0 &&
@@ -292,6 +329,10 @@ assert(bike.steerAngle < 0 && bike.leanAngle > 0, 'Bike counter-steering initiat
 for (let i = 0; i < 30; i++) stepBike(bike, { ...idleInput(), steer: 0.6 }, flatLocation, 1 / 60);
 assert(bike.leanAngle > 0 && bike.leanAngle <= Math.PI / 4 &&
   bike.suspensionCompression.length === 2, 'Bike lean or suspension failed');
+const parkedBike = { ...bike, speed: 0, leanAngle: 0.65, yawRate: 0, lateralSpeed: 0, lateralG: 0 };
+for (let i = 0; i < 90; i++) stepBike(parkedBike, { ...idleInput(), steer: 1 }, flatLocation, 1 / 60);
+assert(Math.abs(parkedBike.leanAngle) < 1e-6 && Math.abs(parkedBike.yawRate) < 1e-8,
+  'Stationary bike failed to return upright');
 const boosted = freshState(), normal = freshState();
 normal.speed = boosted.speed = 0;
 let accelerationRatio = 0;
@@ -339,6 +380,7 @@ for (let i = 0; i < 1500; i++) {
 assert(highPeak > 150 && bankSamples > 0 && gradeSamples > 0, 'High-speed track coverage failed');
 console.log(`High-speed bank/grade and rapid-switch run: peak ${highPeak.toFixed(1)} km/h, ${bankSamples} bank and ${gradeSamples} grade samples; ${contacts} sustained rail contacts.`);
 console.log(`Physics passed 600 frames; peak speed ${maxSpeed.toFixed(1)} km/h.`);
+console.log(`Rail boundary: ${railCases} speed/side cases and 69 km/h deflection passed. Low-speed car and parked bike stable.`);
 console.log(`Vehicle peaks: car ${peakByVehicle.car.toFixed(1)} km/h, bike ${peakByVehicle.bike.toFixed(1)} km/h. Regression checks passed.`);
 console.log(`Flat-road car top speed: normal ${(normal.speed * 3.6).toFixed(1)} km/h, boost ${(releaseSpeed * 3.6).toFixed(1)} km/h.`);
 console.log(`Flat-road bike top speed: normal ${(normalBike.speed * 3.6).toFixed(1)} km/h, boost ${(boostedBike.speed * 3.6).toFixed(1)} km/h. Car 1s boost speed ratio: ${accelerationRatio.toFixed(2)}x.`);
